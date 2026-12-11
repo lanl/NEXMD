@@ -22,6 +22,7 @@ subroutine calc_rhotz(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct
     _REAL_ tmp(qm2ds%Nb, qm2ds%Nb)
     _REAL_ f, t, d, d1, ff, ff0, ff1, ff11
     integer i, ii, j, k, im, one, istate, mdflag, ip, ih, solvent_model_1
+    logical :: z_converged
 
     if ((cosmo_c_struct%solvent_model .gt. 0) .and. (cosmo_c_struct%solvent_model .ne. 4)) then
         solvent_model_1 = 99 !Use linear response solvent model on lhs of Z-vector equation
@@ -152,6 +153,7 @@ subroutine calc_rhotz(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct
             one, qm2ds%tz_scratch(1), one)
 
         f = 1.0
+        z_converged = .false.
 ! Start loop here
         !'RhoTZ min iter set to at least 100 for testing... FIXME'
         do im = 1, max(qm2ds%icount_M, 100)    ! JAB switched to at least 100
@@ -189,15 +191,17 @@ subroutine calc_rhotz(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct
                 do j = 1, qm2ds%Nb**2
                     rhoTZ(j) = rhoTZ(j) + qm2ds%eta_tz(j)
                 end do
+                z_converged = .true.
                 exit
             end if
-! Quit if convergence is not achieved
-            if (im .eq. qm2ds%icount_M*2) then !JAB *2 more for solvent
-                write (6, *) 'Eq. for Z: LZ=rhoLZ did not converge'
-                write (6, *) 'Achieved convergence= ', f
-                call mexit(6, 1)
-            end if
         end do
+        ! Never return an unrelaxed density when the response solve failed.
+        if (.not. z_converged) then
+            write (6, *) 'Eq. for Z: LZ=rhoLZ did not converge'
+            write (6, *) 'State, iteration limit: ', state, max(qm2ds%icount_M, 100)
+            write (6, *) 'Squared residual, threshold: ', f, qm2ds%ftol0**2
+            call mexit(6, 1)
+        end if
     end if
     return
 end subroutine calc_rhotz
