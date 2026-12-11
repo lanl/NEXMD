@@ -122,10 +122,10 @@ subroutine deriv(sim, state) ! , xyz_in)
             call packing(simpoint%dav%Nb, simpoint%dav%rhoLZ, simpoint%dav%tz_scratch(simpoint%dav%nb**2 + 1), 'u')
             !vacuum derivative
             call dcart2(simpoint%qparams, simpoint%qnml, simpoint%rij, simpoint%qm2, simpoint%dav, &
-                simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(1), simpoint%qmmm%qm_coords)
+                simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(1), simpoint%qmmm%qm_coords, .false.)
             call dcart2(simpoint%qparams, simpoint%qnml, simpoint%rij, simpoint%qm2, simpoint%dav, &
                 simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(simpoint%dav%nb**2 + 1), &
-                simpoint%qmmm%qm_coords)
+                simpoint%qmmm%qm_coords, .true.)
             if (simpoint%cosmo%solvent_model .eq. 1) then
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then
                     simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges

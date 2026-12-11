@@ -181,7 +181,7 @@ contains
     end subroutine qm2_fock1_d
 
     subroutine W2Fock_atompair(W, F, D, norbs_a, norbs_b, &
-        na_starting, nb_starting, initialized, w_index)
+        na_starting, nb_starting, initialized, w_index, skew)
 
         use constants, only : half
 
@@ -194,6 +194,7 @@ contains
         _REAL_, intent(in)::W(*), D(*)
         _REAL_, intent(inout)::F(*)
         logical, intent(inout)::initialized
+        logical, intent(in), optional :: skew
 
         integer, intent(inout):: w_index(:, :, :, :, :, :)
         !the w_index needs "lots" of memory but significantly improves
@@ -211,6 +212,13 @@ contains
 
         _REAL_::temp1, temp2, tt1(81), tt2(81), wlocal(9, 9, 9, 9)
         logical::toCalc(81)
+        logical :: do_coulomb
+
+        ! D is a packed symmetric density unless explicitly marked skew.
+        ! Callers split a general transition density into S=(D+D^T)/2 and
+        ! A=(D-D^T)/2. Coulomb uses S only; exchange uses both parts.
+        do_coulomb = .true.
+        if (present(skew)) do_coulomb = .not. skew
 
         if (.not. initialized) then
 
@@ -291,43 +299,45 @@ contains
         na = sqrt(norbs_a + 1.0D-5)
         nb = sqrt(norbs_b + 1.0D-5)
 
-        ! for the coloumbic part, calculate all na/nb pairs but be carful about the index for W
-        ii = 1
-        do k = 1, norbs_b
-            do l = 1, k - 1
-                tt1(ii) = D(index_Fb(l, k))*2
+        ! Contract the symmetric density only. For skew input S is zero.
+        if (do_coulomb) then
+            ii = 1
+            do k = 1, norbs_b
+                do l = 1, k - 1
+                    tt1(ii) = D(index_Fb(l, k))*2
+                    ii = ii + 1
+                end do
+                tt1(ii) = D(index_Fb(k, k))
                 ii = ii + 1
             end do
-            tt1(ii) = D(index_Fb(k, k))
-            ii = ii + 1
-        end do
 
-        do i = 1, norbs_a
-            do j = 1, i
+            do i = 1, norbs_a
+                do j = 1, i
 
-                temp1 = 0.0D0
-                if (na_starting .gt. nb_starting) then
-                    ii = 1
-                    do k = 1, norbs_b
-                        do l = 1, k
-                            temp1 = temp1 + tt1(ii)* &
-                                W(w_index(i, j, k, l, na, nb))
-                            ii = ii + 1
+                    temp1 = 0.0D0
+                    if (na_starting .gt. nb_starting) then
+                        ii = 1
+                        do k = 1, norbs_b
+                            do l = 1, k
+                                temp1 = temp1 + tt1(ii)* &
+                                    W(w_index(i, j, k, l, na, nb))
+                                ii = ii + 1
+                            end do
                         end do
-                    end do
-                else
-                    ii = 1
-                    do k = 1, norbs_b
-                        do l = 1, k
-                            temp1 = temp1 + tt1(ii)* &
-                                W(w_index(k, l, i, j, nb, na));
-                            ii = ii + 1;
+                    else
+                        ii = 1
+                        do k = 1, norbs_b
+                            do l = 1, k
+                                temp1 = temp1 + tt1(ii)* &
+                                    W(w_index(k, l, i, j, nb, na));
+                                ii = ii + 1;
+                            end do
                         end do
-                    end do
-                end if  !na_starting.lt.nb_starting
-                F(index_Fa(i, j)) = F(index_Fa(i, j)) + temp1
+                    end if  !na_starting.lt.nb_starting
+                    F(index_Fa(i, j)) = F(index_Fa(i, j)) + temp1
+                end do
             end do
-        end do
+        end if
 
         ! for the exchange part, only calculates when na_starting.gt.nb_starting
         ! to avoid double counting

@@ -216,7 +216,7 @@ subroutine Vxi_pack(qm2_params, qmmm_mpi, qm2_struct, qm2ds, qmmm_struct, xi, et
         qm2_params%vxi_first = .false.
     end if
     eta(:) = 0.0
-    call qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, eta, xi, qm2ds%W, qm2_params%orb_loc)
+    call qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, eta, xi, qm2ds%W, qm2_params%orb_loc, .false.)
     if (qm2ds%iderivfl .eq. 0) then ! We are not in analytic derivatives
         call qm2_fock1(qmmm_mpi, qm2_params, qmmm_struct, eta, xi)
     end if
@@ -252,7 +252,7 @@ subroutine Vxi_packA(qm2_params, qmmm_mpi, qm2_struct, qm2ds, qmmm_struct, xi, e
         qm2_params%vxia_first = .false.
     end if
     eta(:) = 0.0
-    call qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, eta, xi, qm2ds%W, qm2_params%orb_loc)
+    call qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, eta, xi, qm2ds%W, qm2_params%orb_loc, .true.)
     if (qm2ds%iderivfl .eq. 0) then ! We are not in analytic derivatives
         call qm2_fock1_skew(qm2_params, qmmm_mpi, qmmm_struct, eta, xi)
     end if

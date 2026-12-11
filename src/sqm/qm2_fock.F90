@@ -80,13 +80,17 @@ subroutine qm2_fock1(qmmm_mpi, qm2_params, qmmm_struct, F, PTOT)
 
 end subroutine qm2_fock1
 
-subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, orb_loc)
+subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, orb_loc, skew)
 !***********************************************************************
 !
 ! FOCK2 FORMS THE TWO-ELECTRON TWO-CENTER REPULSION PART OF THE FOCK
 ! MATRIX
-! ON INPUT  PTOT = TOTAL DENSITY MATRIX.
+! ON INPUT  PTOT = PACKED SYMMETRIC OR ANTISYMMETRIC DENSITY MATRIX.
+!           SKEW = TRUE FOR THE ANTISYMMETRIC PART, FALSE FOR SYMMETRIC.
 !           W    = TWO-ELECTRON INTEGRAL MATRIX.
+! Vxi splits a general density D into S=(D+D^T)/2 and A=(D-D^T)/2.
+! Coulomb acts only on S: for a skew input its symmetrization is zero.
+! Exchange acts on both parts. Do not reconstruct a skew triangle as symmetric.
 !
 !  ON OUTPUT F   = PARTIAL FOCK MATRIX
 !***********************************************************************
@@ -103,6 +107,7 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
     _REAL_, intent(in) :: ptot(*)
     _REAL_, intent(in) :: W(qm2_struct%n2el)
     integer, intent(in) :: orb_loc(2, qmmm_struct%nquant_nlink)
+    logical, intent(in) :: skew
 
 !Local
     integer w_index(qmmm_struct%nquant_nlink, qmmm_struct%nquant_nlink)
@@ -143,20 +148,22 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
     !Do the diagonal cases that we don't do below
     !All threads have to do this bit - not in parallel :-(
 
-    do ii = 1, qmmm_struct%nquant_nlink
-        IA = orb_loc(1, ii)
-        IB = orb_loc(2, ii)
-        M = 0
-        do J = IA, IB
-            do K = IA, IB
-                M = M + 1
-                JK = MIN(J, K)
-                KJ = K + J - JK
-                JK = JK + qm2_params%pascal_tri1(KJ)
-                qm2_struct%fock2_PTOT2(M, ii) = PTOT(JK)
+    if (.not. skew) then
+        do ii = 1, qmmm_struct%nquant_nlink
+            IA = orb_loc(1, ii)
+            IB = orb_loc(2, ii)
+            M = 0
+            do J = IA, IB
+                do K = IA, IB
+                    M = M + 1
+                    JK = MIN(J, K)
+                    KJ = K + J - JK
+                    JK = JK + qm2_params%pascal_tri1(KJ)
+                    qm2_struct%fock2_PTOT2(M, ii) = PTOT(JK)
+                end do
             end do
         end do
-    end do
+    end if
 
 #ifdef MPI
     KK = qmmm_mpi%two_e_offset
@@ -175,11 +182,12 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
             JA = orb_loc(1, JJ)
             JB = orb_loc(2, JJ)
             if (IB /= IA .AND. JA /= JB) then ! SP-ATOM  - SP-ATOM
-                !   EXTRACT COULOMB TERMS
-                PJA(1:16) = qm2_struct%fock2_PTOT2(1:16, ii)
-                PJB(1:16) = qm2_struct%fock2_PTOT2(1:16, jj)
-                !  COULOMB TERMS
-                call qm2_jab(qm2_params, IA, JA, PJA, PJB, W(KK + 1), F)
+                if (.not. skew) then
+                    ! Coulomb uses only the symmetric density.
+                    PJA(1:16) = qm2_struct%fock2_PTOT2(1:16, ii)
+                    PJB(1:16) = qm2_struct%fock2_PTOT2(1:16, jj)
+                    call qm2_jab(qm2_params, IA, JA, PJA, PJB, W(KK + 1), F)
+                end if
                 !  EXCHANGE TERMS
                 !  EXTRACT INTERSECTION OF ATOMS II AND JJ IN THE SPIN
                 !      DENSITY MATRIX
@@ -195,26 +203,28 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
                 KK = KK + 100
             elseif (IA /= IB) then ! S-ATOM  - SP-ATOM
                 !   COULOMB TERMS
-                SUMDIA = 0.D0
-                SUMOFF = 0.D0
-                LL = qm2_params%pascal_tri2(JA)
-                K = 0
-                do I = 0, 3
-                    J1 = qm2_params%pascal_tri1(IA + I) + IA - 1
-                    do J = 0, I - 1
-                        K = K + 1
+                if (.not. skew) then
+                    SUMDIA = 0.D0
+                    SUMOFF = 0.D0
+                    LL = qm2_params%pascal_tri2(JA)
+                    K = 0
+                    do I = 0, 3
+                        J1 = qm2_params%pascal_tri1(IA + I) + IA - 1
+                        do J = 0, I - 1
+                            K = K + 1
+                            J1 = J1 + 1
+                            WKK = W(KK + K)
+                            F(J1) = F(J1) + PTOT(LL)*WKK
+                            SUMOFF = SUMOFF + PTOT(J1)*WKK
+                        end do
                         J1 = J1 + 1
+                        K = K + 1
                         WKK = W(KK + K)
                         F(J1) = F(J1) + PTOT(LL)*WKK
-                        SUMOFF = SUMOFF + PTOT(J1)*WKK
+                        SUMDIA = SUMDIA + PTOT(J1)*WKK
                     end do
-                    J1 = J1 + 1
-                    K = K + 1
-                    WKK = W(KK + K)
-                    F(J1) = F(J1) + PTOT(LL)*WKK
-                    SUMDIA = SUMDIA + PTOT(J1)*WKK
-                end do
-                F(LL) = F(LL) + SUMOFF*2.D0 + SUMDIA
+                    F(LL) = F(LL) + SUMOFF*2.D0 + SUMDIA
+                end if
                 !  EXCHANGE TERMS
                 !  EXTRACT INTERSECTION OF ATOMS II AND JJ IN THE
                 !     SPIN DENSITY MATRIX
@@ -232,26 +242,28 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
                 KK = KK + 10
             elseif (JA /= JB) then ! SP-ATOM - S-ATOM
                 !   COULOMB TERMS
-                SUMDIA = 0.D0
-                SUMOFF = 0.D0
-                LL = qm2_params%pascal_tri2(IA)
-                K = 0
-                do I = 0, 3
-                    J1 = qm2_params%pascal_tri1(JA + I) + JA - 1
-                    do J = 0, I - 1
-                        K = K + 1
+                if (.not. skew) then
+                    SUMDIA = 0.D0
+                    SUMOFF = 0.D0
+                    LL = qm2_params%pascal_tri2(IA)
+                    K = 0
+                    do I = 0, 3
+                        J1 = qm2_params%pascal_tri1(JA + I) + JA - 1
+                        do J = 0, I - 1
+                            K = K + 1
+                            J1 = J1 + 1
+                            WKK = W(KK + K)
+                            F(J1) = F(J1) + PTOT(LL)*WKK
+                            SUMOFF = SUMOFF + PTOT(J1)*WKK
+                        end do
                         J1 = J1 + 1
+                        K = K + 1
                         WKK = W(KK + K)
                         F(J1) = F(J1) + PTOT(LL)*WKK
-                        SUMOFF = SUMOFF + PTOT(J1)*WKK
+                        SUMDIA = SUMDIA + PTOT(J1)*WKK
                     end do
-                    J1 = J1 + 1
-                    K = K + 1
-                    WKK = W(KK + K)
-                    F(J1) = F(J1) + PTOT(LL)*WKK
-                    SUMDIA = SUMDIA + PTOT(J1)*WKK
-                end do
-                F(LL) = F(LL) + SUMOFF*2.D0 + SUMDIA
+                    F(LL) = F(LL) + SUMOFF*2.D0 + SUMDIA
+                end if
                 !  EXCHANGE TERMS
                 !  EXTRACT INTERSECTION OF ATOMS II AND JJ IN THE
                 !     SPIN DENSITY MATRIX
@@ -271,8 +283,10 @@ subroutine qm2_fock2(qmmm_mpi, qm2_params, qm2_struct, qmmm_struct, F, PTOT, W, 
                 J1 = qm2_params%pascal_tri2(JA)
                 IJ = I1 + JA - IA
                 WKK = W(KK + 1)
-                F(I1) = F(I1) + PTOT(J1)*WKK
-                F(J1) = F(J1) + PTOT(I1)*WKK
+                if (.not. skew) then
+                    F(I1) = F(I1) + PTOT(J1)*WKK
+                    F(J1) = F(J1) + PTOT(I1)*WKK
+                end if
                 F(IJ) = F(IJ) - PTOT(IJ)*0.5D0*WKK
                 KK = KK + 1
             end if
@@ -735,8 +749,9 @@ subroutine qm2_fock1_skew(qm2_params, qmmm_mpi, qmmm_struct, F, PTOT)
 !  xi - transition density matrix, is split into symmetric and antisymmetric
 !  (skew-symmetric) parts.
 !  Symmetric part is fed to qm2_fock1. Anti-symmetric part is fed
-!  to modified qm2_fock1, i.e., qm2_fock1_skew. qm2_fock2 is
-!  general enougn and is not to be modified.
+!  to modified qm2_fock1, i.e., qm2_fock1_skew. The two-center routine
+!  qm2_fock2 uses the same decomposition: Coulomb acts only on the
+!  symmetric part, while exchange is retained for both parts.
 !
 !  Notice also that some of the one-center integrals are redifined
 !  here (for some reason ???) as compared to original AM1 formulation,

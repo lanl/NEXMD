@@ -7,7 +7,7 @@
 ! CML this subroutine, as well as DCART1() and qm2_get_exc_forces(), since they are based
 ! CML on the same subroutine. 7/13/12
 
-subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_struct, dxyzqm, xisu, xyz_in) ! CML add coordinates passed in 7/13/12
+subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_struct, dxyzqm, xisu, xyz_in, skew)
 !Current code maintained by: Ross Walker (TSRI 2004)
 
 !This routine calculates the derivatives of the energy for QM-QM
@@ -41,6 +41,7 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
     _REAL_, intent(inout) :: dxyzqm(3, qmmm_struct%nquant_nlink)
     _REAL_, intent(in) :: xyz_in(3, qmmm_struct%nquant_nlink)        ! CML Just in case we don't update coords in qmmm_struct 7/13/12
     _REAL_, intent(in) :: xisu(qm2ds%Nb*(qm2ds%Nb + 1)/2) ! CML 7/13/12
+    logical, intent(in) :: skew
 !Local
 
     _REAL_ e_repul(22) !Used when qmqm_erep_incore = false
@@ -124,11 +125,11 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
                     xyz_qmi(K) = xyz_qmi(K) + halfChange
                     call qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
                         psum, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                        jjl, AA)
+                        jjl, AA, skew)
                     xyz_qmi(K) = xyz_qmi(K) - change
                     call qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
                         psum, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                        jjl, EE)
+                        jjl, EE, skew)
                     xyz_qmi(K) = xyz_qmi(K) + halfChange
 
                     DERIV = (EE - AA)*EV_TO_KCAL*onechange
@@ -145,7 +146,7 @@ end subroutine dcart2
 
 subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
     P, iqm, jqm, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, & ! CML 7/13/12
-    natqmj, iif, iil, jjf, jjl, DENER)
+    natqmj, iif, iil, jjf, jjl, DENER, skew)
 !***********************************************************************
 !
 ! Ross Walker (SDSC, 2006) : Do 'Pseudo' Numerical Derivatives for QM
@@ -176,6 +177,7 @@ subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct,
     integer, intent(in) :: iqm, jqm, natqmi, natqmj, qmitype, qmjtype
     integer, intent(in) :: iif, iil, jjf, jjl
     _REAL_, intent(out) :: DENER
+    logical, intent(in) :: skew
 
 ! Local
     integer :: n_atomic_orbi, n_atomic_orbj
@@ -318,10 +320,12 @@ subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct,
     F = F/2.0d0
 
     ! 2-center 2-electron contribution to the Fock matrix
+    ! Use the same symmetric-only Coulomb contraction as the Vxi action.
+    ! For a skew density, retain exchange and leave the onsite H unchanged.
     call W2Fock_atompair(W, F, P, n_atomic_orbj, n_atomic_orbi, &
-        firstIndexAO_j, firstIndexAO_i, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index)
+        firstIndexAO_j, firstIndexAO_i, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index, skew=skew)
     call W2Fock_atompair(W, F, P, n_atomic_orbi, n_atomic_orbj, &
-        firstIndexAO_i, firstIndexAO_j, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index)
+        firstIndexAO_i, firstIndexAO_j, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index, skew=skew)
 
     F = F*2.0d0
 
