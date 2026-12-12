@@ -131,12 +131,14 @@ subroutine deriv(sim, state) ! , xyz_in)
                     simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges
                     call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%tz_scratch(1)) !Fill Electronic Chrages
                     call diegrd(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test); !derivative
+                    ! diegrd differentiates (1/2) Qt^T K Qt; the LR term is Qt^T K' Qt.
+                    dxyz1 = dxyz1 + 2.d0*dxyz1_test
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
                     call rcnfldgrad_full(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2, simpoint%qmmm, dxyz1_test, &
                         simpoint%dav%rhoLZ, simpoint%dav%nb);
+                    dxyz1 = dxyz1 + 0.5*dxyz1_test
                 end if
             end if
-            dxyz1 = dxyz1 + 0.5*dxyz1_test
 
             do i = 1, simpoint%qmmm%nquant_nlink
                 do j = 1, 3
