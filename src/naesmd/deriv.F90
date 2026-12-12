@@ -184,8 +184,9 @@ subroutine deriv(sim, state) ! , xyz_in)
             !State Specific Model
             if (simpoint%cosmo%solvent_model .eq. 4) then
                 write (6, *) 'WARNING:DERIVATIVES FOR STATE SPECIFIC SOLVENT ARE NONVARIATIONAL'
-                !Get relaxed density matrix for the state specific state
-                simpoint%dav%rhoT = 0; simpoint%dav%rhoTZ = 0;
+                ! Keep rhoTZ: the packed, relaxed density of target state ihop.
+                ! Rebuild only rhoT for the solvent reference state using doZ.
+                simpoint%dav%rhoT = 0;
                 call calc_rhotz(simpoint%qparams, simpoint%qnml, simpoint%qmpi, &
                     simpoint%cosmo, simpoint%qm2, simpoint%dav, simpoint%qmmm, &
                     simpoint%qmmm%state_of_interest, simpoint%dav%rhoT, simpoint%cosmo%doZ); !rhoT will be rhoTZ_k
