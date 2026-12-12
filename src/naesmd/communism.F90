@@ -415,6 +415,16 @@ contains
     !
     !********************************************************************
     !
+    logical function use_complete_pair_nac(sim)
+        type(simulation_t), pointer :: sim
+
+        use_complete_pair_nac = .false.
+        REQUIRE(.not. sim%qmmm%qm_mm_first_call)
+        if (sim%qnml%qmtheory%DFTB .or. sim%qnml%qmtheory%EXTERN) return
+        use_complete_pair_nac = sim%dav%idav == 1 .and. sim%cosmo%solvent_model == 0 .and. sim%cosmo%EF == 0 &
+            .and. all(sim%qparams%natomic_orbs <= 4)
+    end function use_complete_pair_nac
+
     subroutine nacR_analytic_wrap(sim, ihop, icheck, dij)
         type(simulation_t), pointer :: sim
         integer, intent(in)         :: ihop, icheck
@@ -422,7 +432,8 @@ contains
         integer :: mn
 
         call qmmm2coords_r(sim)
-        call nacR_analytic(sim%qparams, sim%qnml, sim%qmpi, sim%rij, sim%qm2, sim%dav, sim%qmmm, sim%coords, ihop, icheck)
+        call nacR_analytic(sim%qparams, sim%qnml, sim%qmpi, sim%rij, sim%qm2, sim%dav, sim%qmmm, &
+            sim%coords, ihop, icheck, sim%cosmo, use_complete_pair_nac(sim))
         if (present(dij)) then
             mn = min(size(dij), size(sim%dav%dij))
             dij(:mn) = -sim%dav%dij(:mn)
