@@ -56,7 +56,7 @@ subroutine deriv(sim, state) ! , xyz_in)
         !surface derivatives)
         if ((simpoint%cosmo%solvent_model .gt. 0) .and. (simpoint%cosmo%solvent_model .ne. 10)) then
             if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !have to specify simpoint%cosmo%ceps here because of division by 0 when eq 1
-                call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2%den_matrix) !put simpoint%dav%den_matrix in the right place
+                call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2%den_matrix, .true.) !put simpoint%dav%den_matrix in the right place
                 call diegrd(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test) !derivative
             elseif (simpoint%cosmo%potential_type .eq. 2) then
                 call rcnfldgrad(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2, simpoint%qmmm, dxyz1_test, &
@@ -128,8 +128,7 @@ subroutine deriv(sim, state) ! , xyz_in)
                 simpoint%qmmm%qm_coords, .true.)
             if (simpoint%cosmo%solvent_model .eq. 1) then
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then
-                    simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%tz_scratch(1)) !Fill Electronic Chrages
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%tz_scratch(1), .false.) !Fill Electronic Chrages
                     call diegrd(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test); !derivative
                     ! diegrd differentiates (1/2) Qt^T K Qt; the LR term is Qt^T K' Qt.
                     dxyz1 = dxyz1 + 2.d0*dxyz1_test
@@ -166,8 +165,7 @@ subroutine deriv(sim, state) ! , xyz_in)
 
                 !calculate derivatives
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !simpoint%cosmo%ceps.gt.1.0 because of glitch in cosmo subroutines
-                    simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ) !fill solvent charges
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ, .false.) !fill solvent charges
                     call cosmo_1_tri_2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT, density2, charges2, acharges2) !fill solute charges
                     call diegrd2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test, density2, charges2, acharges2) !derivative
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
@@ -198,7 +196,7 @@ subroutine deriv(sim, state) ! , xyz_in)
 
                 !Excited State Part
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !simpoint%cosmo%ceps.gt.1.0 because of singularity in cosmo subroutines
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT) !fill solvent charges
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT, .false.) !fill solvent charges
                     call cosmo_1_tri_2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ, density2, charges2, acharges2) !fill solute charges
                     call diegrd2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test, density2, charges2, acharges2) !derivative
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
