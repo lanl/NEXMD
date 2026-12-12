@@ -240,7 +240,7 @@ contains
 
         use dcart_xpm_module
         use constants, only : EV_TO_KCAL
-        use ElementOrbitalIndex, only : MaxValenceOrbitals
+        use ElementOrbitalIndex, only : MaxValenceOrbitals, MaxValenceDimension
         use qm2_pm6_hof_module
         use dh_correction_module, only : dh_correction_grad
         use qm2_davidson_module ! CML 7/13/12
@@ -253,21 +253,39 @@ contains
         _REAL_ psum(MaxValenceOrbitals**2*3)
         _REAL_ xyz_qmi(3), xyz_qmj(3)
         _REAL_ :: Fm(MaxValenceOrbitals*(MaxValenceOrbitals*2 + 1)) !BTN 10/08/2017 place to store fock matrix
+        _REAL_ :: Fp(size(Fm)), Wm(MaxValenceDimension**2), Wp(MaxValenceDimension**2)
+        _REAL_, allocatable :: fdot(:,:), wdot(:)
+        _REAL_ :: scale
+        logical :: complete
 
         integer natqmi, natqmj, qmitype, qmjtype
         integer ii, iif, iil, jj, jjf, jjl, ij
-        integer i, j, k, l
-        integer n_atomic_orbi, n_atomic_orbj
+        integer i, j, ni, nj, kr, nw, ao(2*MaxValenceOrbitals)
         integer jstart, jend
         type(xstep_t), pointer::xs
 
         nact = 0.d0
 
-        call xstep_au2A(xs)
+        complete = use_complete_pair_nac(sim)
+        if (complete) then
+            if (sim%excN < 2) return
+            if (sim%excN > sim%dav%Mx) then
+                write (6, *) 'CIS NAC state indices out of range: ', sim%excN
+                call mexit(6, 1)
+            end if
+            if (sim%qnml%qmqm_exc_analyt) then
+                write (6, *) 'QMMM: Analytical excited state derivatives are not implemented! Exiting.'
+                call mexit(6, 1)
+            end if
+            allocate(fdot(sim%dav%Nb,sim%dav%Nb), wdot(sim%qm2%n2el))
+            fdot = 0.d0
+            wdot = 0.d0
+            scale = 0.5d0/sim%naesmd%dtnact
+        end if
 
-        !BTN Start here
-
+        kr = 1
 #ifdef MPI
+        kr = sim%qmpi%two_e_offset + 1
         do ii = sim%qmpi%nquant_nlink_istart, sim%qmpi%nquant_nlink_iend
             jstart = sim%qmpi%nquant_nlink_jrange(1, ii)
             jend = sim%qmpi%nquant_nlink_jrange(2, ii)
@@ -288,57 +306,56 @@ contains
                 !   GET FIRST ATOM
                 qmjtype = sim%qmmm%qm_atom_type(jj)
                 natqmj = sim%qmmm%iqm_atomic_numbers(JJ)
-                IJ = 0
-                do I = jjf, jjl
-                    K = sim%qparams%pascal_tri1(i) + jjf - 1
-                    do J = jjf, I
-                        IJ = IJ + 1
-                        K = K + 1
-                        psum(IJ) = sim%qm2%den_matrix(K)
-                    end do
-                end do
-                ! GET SECOND ATOM FIRST ATOM INTERSECTION
-                do I = iif, iil
-                    L = sim%qparams%pascal_tri1(i)
-                    K = L + jjf - 1
-                    do J = jjf, jjl
-                        IJ = IJ + 1
-                        K = K + 1
-                        psum(IJ) = sim%qm2%den_matrix(K)
-                    end do
-                    K = L + iif - 1
-                    do L = iif, I
-                        K = K + 1
-                        IJ = IJ + 1
-                        psum(IJ) = sim%qm2%den_matrix(K)
+                ni = iil - iif + 1
+                nj = jjl - jjf + 1
+                ao(1:nj+ni) = [(i, i=jjf,jjl), (i, i=iif,iil)]
+                ij = 0
+                do i = 1, nj+ni
+                    do j = 1, i
+                        ij = ij + 1
+                        psum(ij) = sim%qm2%den_matrix(sim%qparams%pascal_tri1(ao(i)) + ao(j))
                     end do
                 end do
 
-                !BTN Changed to remove fock calculation from multiplication with transition density
-
-                !BTN zero temp array
-                Fm = 0.0d0
-
-                xyz_qmi(:) = xs%rm(:, ii)
-                xyz_qmj(:) = xs%rm(:, jj)
+                xyz_qmi(:) = xs%rm(:, ii)*convl
+                xyz_qmj(:) = xs%rm(:, jj)*convl
                 call qm2_dhc1(sim%rij, sim%qparams, sim%qnml, sim%qm2, sim%qmmm, psum, ii, jj, &
                     qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                    jjl, Fm)
+                    jjl, Fm, Wm)
 
-                xyz_qmi(:) = xs%rp(:, ii)
-                xyz_qmj(:) = xs%rp(:, jj)
+                xyz_qmi(:) = xs%rp(:, ii)*convl
+                xyz_qmj(:) = xs%rp(:, jj)*convl
                 call qm2_dhc1(sim%rij, sim%qparams, sim%qnml, sim%qm2, sim%qmmm, psum, ii, jj, &
                     qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                    jjl, sim%qm2%fock_matrix_dp(sim%qparams%pascal_tri1(ii - 1) + jj, :))
+                    jjl, Fp, Wp)
 
-                sim%qm2%fock_matrix_dp(sim%qparams%pascal_tri1(ii - 1) + jj, :) = &
-                    sim%qm2%fock_matrix_dp(sim%qparams%pascal_tri1(ii - 1) + jj, :) - Fm(:)
-
+                if (complete) then
+                    ! Reuse both displaced Fock builds for the two-electron derivative.
+                    nw = sim%qparams%pascal_tri2(ni)*sim%qparams%pascal_tri2(nj)
+                    wdot(kr:kr+nw-1) = (Wp(:nw) - Wm(:nw))*scale
+                    kr = kr + nw
+                    ij = 0
+                    do i = 1, nj+ni
+                        do j = 1, i
+                            ij = ij + 1
+                            fdot(ao(i),ao(j)) = fdot(ao(i),ao(j)) + (Fp(ij) - Fm(ij))*scale
+                        end do
+                    end do
+                else
+                    sim%qm2%fock_matrix_dp(sim%qparams%pascal_tri1(ii - 1) + jj, 1:ij) = Fp(:ij) - Fm(:ij)
+                end if
             end do
         end do
 
-        !BTN End here
+        if (complete) then
+            do i = 2, sim%dav%Nb
+                fdot(1:i-1,i) = fdot(i,1:i-1)
+            end do
+            call cis_time_couplings(sim, fdot, wdot, nact)
+            return
+        end if
 
+        call xstep_au2A(xs)
         !FIXME nacT_direct_ihc calls part of derivative each time.. is this necessary
         !or calculated previously?
         do i = 2, sim%excN
@@ -354,7 +371,95 @@ contains
         return
     end subroutine nacT_direct
 
-    ! Kind of a useless wrapper for nact_direct isn't it?
+    subroutine cis_time_couplings(sim, fdot, wdot, nact)
+        type(simulation_t), pointer :: sim
+        _REAL_, intent(in) :: fdot(sim%dav%Nb,sim%dav%Nb), wdot(sim%qm2%n2el)
+        _REAL_, intent(out) :: nact(:, :)
+        integer :: i, j, n, np, nh, ncis, ns, old_md, old_deriv
+        _REAL_ :: gap, scale, ei, ej
+        _REAL_, allocatable :: y(:,:), potential(:,:), mode(:,:), ao(:,:), q(:,:), v(:,:), t(:,:), scratch(:,:)
+        _REAL_, allocatable :: density(:), action(:), vec(:), values(:,:)
+
+        n = sim%dav%Nb
+        np = sim%dav%Np
+        nh = sim%dav%Nh
+        ncis = np*nh
+        ns = sim%excN
+        old_md = sim%dav%mdflag
+        old_deriv = sim%dav%iderivfl
+        sim%dav%mdflag = 0
+        sim%dav%iderivfl = 0
+        allocate(y(n,n), potential(n,n), mode(n,n), ao(n,n), q(n,n), v(n,n), t(n,n), scratch(n,n))
+        allocate(density(sim%dav%Lt), action(sim%dav%Lt), vec(2*ncis), values(ns,ns))
+
+        ! K = I-2*rho and L^T = K L K.  Solve L y = K Fdot once for this direction.
+        ! Each pair's response contribution is then <K y, rhoLZ_ij>.
+        call site2mof(n, sim%dav%vhf, fdot, potential, scratch)
+        call Iminus2rho(n, np, potential, sim%dav%rhoLZ)
+        call project(n, np, nh, sim%dav%rhoLZ)
+        scale = norm2(sim%dav%rhoLZ)
+        y = 0.d0
+        if (scale > 0.d0) then
+            ! Keep the response tolerance independent of the speed of the nuclei.
+            sim%dav%rhoLZ = sim%dav%rhoLZ/scale
+            call solve_rhotz_response(sim%qparams, sim%qnml, sim%qmpi, sim%cosmo, sim%qm2, sim%dav, sim%qmmm, 0, 0, y, 0)
+            y = y*scale
+            call symmetr(n, y)
+        end if
+        call mo2sitef(n, sim%dav%vhf, y, t, scratch)
+        v = 0.d0
+        call Vxi(sim%qparams, sim%qmpi, sim%qm2, sim%dav, sim%qmmm, t, v)
+        call site2mof(n, sim%dav%vhf, v, t, scratch)
+        potential = potential + t
+
+        ! Factor the pair contraction into one action per followed CIS mode.
+        do j = 1, ns
+            vec(ncis+1:) = 0.d0
+            vec(:ncis) = sim%dav%cmdqt(:ncis,j)
+            call expinter(n, np, nh, ncis, vec, mode)
+            call mo2sitef(n, sim%dav%vhf, mode, ao, scratch)
+            t = 0.d0
+            call Vxi(sim%qparams, sim%qmpi, sim%qm2, sim%dav, sim%qmmm, ao, t)
+            call site2mof(n, sim%dav%vhf, t, v, scratch)
+            call commutator(mode, potential, n, q, .false.)
+            call commutator(v, y, n, t, .false.)
+            q = q - 2.d0*t
+
+            ! Explicit mixed derivative with both symmetric and skew exchange.
+            call packing(n, ao, density, 's')
+            action = 0.d0
+            call qm2_fock2(sim%qmpi, sim%qparams, sim%qm2, sim%qmmm, action, density, wdot, sim%qparams%orb_loc, .false.)
+            call unpacking(n, action, t, 's')
+            call packing(n, ao, density, 'u')
+            action = 0.d0
+            call qm2_fock2(sim%qmpi, sim%qparams, sim%qm2, sim%qmmm, action, density, wdot, sim%qparams%orb_loc, .true.)
+            call unpacking(n, action, v, 'u')
+            t = t + v
+            call site2mof(n, sim%dav%vhf, t, v, scratch)
+            q = q + 2.d0*v
+            call continter(n, np, nh, ncis, vec, q)
+            call dgemv('T', ncis, ns, 1.d0, sim%dav%cmdqt, 2*ncis, vec, 1, 0.d0, values(:,j), 1)
+        end do
+        sim%dav%mdflag = old_md
+        sim%dav%iderivfl = old_deriv
+
+        nact = 0.d0
+        do i = 2, ns
+            ei = sim%dav%e0(sim%dav%kx(i))
+            do j = 1, i-1
+                ej = sim%dav%e0(sim%dav%kx(j))
+                gap = ej - ei
+                if (abs(gap) <= epsilon(gap)*max(1.d0,abs(ei),abs(ej))) then
+                    write (6, *) 'CIS NAC undefined for degenerate states: ', i, j
+                    call mexit(6, 1)
+                end if
+                nact(i,j) = 0.5d0*(values(i,j) + values(j,i))/gap
+                nact(j,i) = -nact(i,j)
+            end do
+        end do
+    end subroutine cis_time_couplings
+
+    ! Public entry point, including time-coupling performance accounting.
     subroutine nacT_analytic(sim, nact, xstep)
         implicit none
         type(simulation_t), pointer::sim

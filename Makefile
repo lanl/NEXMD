@@ -426,5 +426,7 @@ LINK =  $(LINALG)
 nexmd.exe: $(OBJSQM) $(OBJLIB) $(OBJNAESMD) $(OBJSFF)
 	$(FC) $(LDFLAGS) -o nexmd.exe $(OBJNAESMD) $(OBJSQM) $(OBJLIB) $(OBJSFF) $(LINK) 
 		
+$(OBJDIR)/$(SQMDIR)/dcart1.o $(OBJDIR)/$(NAESMDDIR)/nacT_analytic.o: $(OBJDIR)/$(NAESMDDIR)/dcart_xpm_module.o
+
 clean :
 	rm -f ob*/*.o obj/*/*.o  mod/*.mod *.mod mod/*/*.mod rm lib/*.a

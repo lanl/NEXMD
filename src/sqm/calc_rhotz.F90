@@ -187,7 +187,7 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
     integer :: i, j, im, one, ip, ih
     logical :: z_converged
 
-    ! Shared diagonal/pair solve. rhoLZ is already formed in doubled MO space.
+    ! The diagonal, pair and directional responses use the same operator in doubled MO space.
     ! Preserve the existing iteration, MO-gap preconditioner, and failure guard.
     one = 1
 ! Now solve for Z equation LZ=rhoLZ
@@ -243,7 +243,9 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
     ! Never return an unrelaxed density when the response solve failed.
     if (.not. z_converged) then
         write (6, *) 'Eq. for Z: LZ=rhoLZ did not converge'
-        if (state_j == 0) then
+        if (state_i == 0 .and. state_j == 0) then
+            write (6, *) 'Directional CIS time coupling, iteration limit: ', max(qm2ds%icount_M, 100)
+        else if (state_j == 0) then
             write (6, *) 'State, iteration limit: ', state_i, max(qm2ds%icount_M, 100)
         else
             write (6, *) 'State pair, iteration limit: ', state_i, state_j, max(qm2ds%icount_M, 100)
