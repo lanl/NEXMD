@@ -354,12 +354,14 @@ subroutine diegrd(qm2_params, qmmm_nml, cosmo_c_struct, qmmm_struct, dxyz)
                     db(1, 3) = 6*qqi2*xx(1)*rm2
                     db(2, 6) = 6*qqi2*xx(2)*rm2
                     db(3, 10) = 6*qqi2*xx(3)*rm2
-                    db(1, 5) = db(2, 6)
-                    db(2, 5) = db(1, 3)
-                    db(1, 8) = db(3, 10)
-                    db(3, 8) = db(1, 3)
-                    db(2, 9) = db(3, 10)
-                    db(3, 9) = db(2, 6)
+                    ! d(x*y)/dx = y, whereas d(x*x)/dx = 2*x.
+                    ! Mixed quadrupoles need half the diagonal angular derivative.
+                    db(1, 5) = 0.5d0*db(2, 6)
+                    db(2, 5) = 0.5d0*db(1, 3)
+                    db(1, 8) = 0.5d0*db(3, 10)
+                    db(3, 8) = 0.5d0*db(1, 3)
+                    db(2, 9) = 0.5d0*db(3, 10)
+                    db(3, 9) = 0.5d0*db(2, 6)
                 end if
                 do j = 1, min(10, (idel*(idel + 1))/2)
                     ff = -ff0*cosmo_c_struct%qdenet(iden + j, 3)
@@ -489,12 +491,14 @@ subroutine diegrd2(qm2_params, qmmm_nml, cosmo_c_struct, qmmm_struct, dxyz, dens
                     db(1, 3) = 6*qqi2*xx(1)*rm2
                     db(2, 6) = 6*qqi2*xx(2)*rm2
                     db(3, 10) = 6*qqi2*xx(3)*rm2
-                    db(1, 5) = db(2, 6)
-                    db(2, 5) = db(1, 3)
-                    db(1, 8) = db(3, 10)
-                    db(3, 8) = db(1, 3)
-                    db(2, 9) = db(3, 10)
-                    db(3, 9) = db(2, 6)
+                    ! d(x*y)/dx = y, whereas d(x*x)/dx = 2*x.
+                    ! Mixed quadrupoles need half the diagonal angular derivative.
+                    db(1, 5) = 0.5d0*db(2, 6)
+                    db(2, 5) = 0.5d0*db(1, 3)
+                    db(1, 8) = 0.5d0*db(3, 10)
+                    db(3, 8) = 0.5d0*db(1, 3)
+                    db(2, 9) = 0.5d0*db(3, 10)
+                    db(3, 9) = 0.5d0*db(2, 6)
                 end if
                 do j = 1, min(10, (idel*(idel + 1))/2)
                     ff = -ff0*density2(iden + j) !fir term
