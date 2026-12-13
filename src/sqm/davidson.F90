@@ -208,7 +208,7 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
             write (6, *) 'Could not go further ', j0, ' vectors'
             write (6, *) 'program stops here after', max_iter, ' iterations '
             write (6, *) '***********************************'
-            stop
+            call mexit(6, 1)
         end if
 
         goto 10
@@ -468,7 +468,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
     if (lprint .gt. 4) write (6, *) 'COUNT=', icount, 'Exp=', nd1
     if (icount .gt. qm2ds%icount_M) then
         write (6, *) "Number of davidson iterations exceeded, exiting"
-        stop
+        call mexit(6, 1)
     end if
     if (lprint .gt. 4) write (6, *) 'nd1,nd1_old,j0,j1', nd1, nd1_old, j0, j1
 
@@ -737,12 +737,13 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
             call clearing(M4, eta(1 + M4))
         end if
 
-        f2 = f2 + f3 !f(x) + f(y)
+        f2 = sqrt(f2 + f3)
+        f3 = sqrt(f3)
         if (f2 .le. ftol0) then ! Converged vector
             n = n + 1
             call dcopy(2*M4, v0(1, j0 + n), one, v0(1, j), one) !Move converged vector to beginning
             e0(j0 + n) = f1 !move converged energy to beginning
-            ferr(j0 + n) = abs(f2) + abs(f3) !
+            ferr(j0 + n) = f2
 
             if (lprint .gt. 3) then
                 write (6, "(3i5,1x,2f14.9,2g10.3,2x,A)") &
