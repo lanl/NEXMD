@@ -10,7 +10,7 @@ module writeoutput_module
 
 contains
 
-    subroutine writeoutputini(sim, ibo, yg, yg_new, lprint)
+    subroutine writeoutputini(sim, ibo, yg, yg_new, lprint, initial_nact_ready)
         use naesmd_constants
         use naesmd_module
         use communism
@@ -19,7 +19,8 @@ contains
 
         type(simulation_t), target :: sim
         type(simulation_t), pointer :: simpoint
-        integer i, j, k, l, n, ibo, kki, lprint
+        logical, intent(in) :: initial_nact_ready
+        integer i, j, k, n, ibo, kki, lprint
         _REAL_ ntot
         _REAL_ xcm, ycm, zcm
         _REAL_ NACR(sim%naesmd%natom*3)
@@ -103,17 +104,15 @@ contains
             if (lprint .ge. 1) then
                 if (ibo .ne. 1) then
                     write (sim%outfile_8, 999) sim%naesmd%ihop, sim%naesmd%tfemto, (yg(j)**2, j=1, sim%excN), ntot
-                    do j = 1, sim%excN
-                        do k = j + 1, sim%excN
-                            call nacR_analytic_wrap(simpoint, j, k, NACR)
-                            NACR = sim%naesmd%sgn(j, k)*NACR
-                            sim%naesmd%cadiabnew(j, k) = 0.0d0
-                            do l = 1, sim%naesmd%natom
-                                sim%naesmd%cadiabnew(j, k) = sim%naesmd%cadiabnew(j, k) + sim%naesmd%vx(l)*NACR(3*l - 2)*convl + sim%naesmd%vy(l)*NACR(3*l - 1)*convl + sim%naesmd%vz(l)*NACR(3*l)*convl
+                    if (.not. initial_nact_ready) then
+                        do j = 1, sim%excN
+                            do k = j + 1, sim%excN
+                                call nacR_analytic_wrap(simpoint, j, k, NACR)
+                                NACR = sim%naesmd%sgn(j, k)*NACR
+                                call project_initial_pair(sim%naesmd, j, k, NACR)
                             end do
-                            sim%naesmd%cadiabnew(k, j) = -1.0d0*sim%naesmd%cadiabnew(j, k)
                         end do
-                    end do
+                    end if
                     write (sim%outfile_7, 888) sim%naesmd%tfemto, ((sim%naesmd%cadiabnew(j, k), k=1, sim%excN), j=1, sim%excN)
                 end if
             elseif (sim%naesmd%dynam_type .eq. 'aimc') then

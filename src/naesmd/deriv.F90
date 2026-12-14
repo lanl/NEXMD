@@ -334,7 +334,7 @@ end subroutine deriv
 !
 ! Subroutine for analytic and numerical derivatives of ALL ground and excited states
 ! Used for Mean-Field Propagation
-subroutine deriv_MF(sim, restart_flag)
+subroutine deriv_MF(sim, restart_flag, project_initial_nact)
     use communism
     use AIMC_type_module, only : AIMC_type
 
@@ -359,6 +359,7 @@ subroutine deriv_MF(sim, restart_flag)
     _REAL_ vtemp(sim%excN), vgstemp
     _REAL_ NACR(sim%naesmd%natom*3)
     integer, intent(in) :: restart_flag !Flag for restarting (1) or not (0)
+    logical, intent(in) :: project_initial_nact
     integer ::state, state1, state2, n, i, j ! excited state where derivatives are calculated
     simpoint => sim
     namd => sim%naesmd
@@ -386,6 +387,7 @@ subroutine deriv_MF(sim, restart_flag)
         do state2 = state1 + 1, n
             call nacR_analytic_wrap(simpoint, state1, state2, NACR)
             NACR = sim%naesmd%sgn(state1, state2)*NACR
+            if (project_initial_nact) call project_initial_pair(namd, state1, state2, NACR)
             if ((sim%naesmd%dynam_type .eq. 'aimc' .or. sim%naesmd%dynam_type .eq. 'mf' .or. sim%lprint .ge. 1) .and. restart_flag == 0) then
                 if (sim%naesmd%icontw .eq. sim%naesmd%nstepw .or. sim%naesmd%tfemto .eq. 0.0d0) then
                     write (sim%outfile_6, 451) sim%naesmd%tfemto, state1, state2, (NACR(3*j - 2), NACR(3*j - 1), NACR(3*j), j=1, sim%naesmd%natom)

@@ -439,6 +439,24 @@ contains
             dij(:mn) = -sim%dav%dij(:mn)
         end if
     end subroutine nacR_analytic_wrap
+
+    subroutine project_initial_pair(namd, i, j, nacr)
+        type(naesmd_structure), intent(inout) :: namd
+        integer, intent(in) :: i, j
+        _REAL_, intent(in) :: nacr(3*namd%natom)
+        _REAL_ :: coupling
+        integer :: l
+
+        ! The caller has already applied the state-pair sign.
+        coupling = 0.d0
+        do l = 1, namd%natom
+            coupling = coupling + namd%vx(l)*nacr(3*l - 2)*convl + namd%vy(l)*nacr(3*l - 1)*convl + &
+                namd%vz(l)*nacr(3*l)*convl
+        end do
+        namd%cadiabnew(i, j) = coupling
+        namd%cadiabnew(j, i) = -coupling
+    end subroutine project_initial_pair
+
     !
     !********************************************************************
     !
