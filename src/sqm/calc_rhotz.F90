@@ -187,8 +187,6 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
     integer :: i, j, im, one, ip, ih
     logical :: z_converged
 
-    ! The diagonal, pair and directional responses use the same operator in doubled MO space.
-    ! Preserve the existing iteration, MO-gap preconditioner, and failure guard.
     one = 1
 ! Now solve for Z equation LZ=rhoLZ
 ! Start with 0-order
@@ -199,9 +197,17 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
 
     f = 1.0
     z_converged = .false.
-! Start loop here
-    !'RhoTZ min iter set to at least 100 for testing... FIXME'
-    do im = 1, max(qm2ds%icount_M, 100)    ! JAB switched to at least 100
+
+    ! Unshifted gas-phase CIS has L(z,z) = (Hz,-Hz), with H = A+B.
+    if (qm2ds%idav == 1 .and. qm2ds%Mj == 0 .and. qm2ds%iderivfl == 0 .and. &
+        cosmo_c_struct%solvent_model == 0 .and. cosmo_c_struct%EF == 0 .and. &
+        .not. qmmm_nml%qmtheory%DFTB .and. .not. qmmm_nml%qmtheory%EXTERN) then
+        if (all(qm2_params%natomic_orbs <= 4)) call try_cis_pcg(qm2ds%Ncis)
+        if (z_converged) return
+    end if
+
+    ! Keep the original iteration for other operators and rejected CG solutions.
+    do im = 1, max(qm2ds%icount_M, 100)
         i = 0
         do ip = 1, qm2ds%Np
             do ih = qm2ds%Np + 1, qm2ds%Nb
@@ -231,12 +237,7 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
         end do
 ! If converged, exit
         if (f .lt. qm2ds%ftol0**2) then ! converged
-            call expinter(qm2ds%Nb, qm2ds%Np, qm2ds%Nh, qm2ds%Np*qm2ds%Nh, &
-                qm2ds%tz_scratch(2*qm2ds%Np*qm2ds%Nh + 1), qm2ds%eta_tz)
-            do j = 1, qm2ds%Nb**2
-                rhoTZ(j) = rhoTZ(j) + qm2ds%eta_tz(j)
-            end do
-            z_converged = .true.
+            call add_response()
             exit
         end if
     end do
@@ -253,4 +254,88 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
         write (6, *) 'Squared residual, threshold: ', f, qm2ds%ftol0**2
         call mexit(6, 1)
     end if
+
+contains
+    subroutine add_response()
+        call expinter(qm2ds%Nb, qm2ds%Np, qm2ds%Nh, qm2ds%Ncis, &
+            qm2ds%tz_scratch(2*qm2ds%Ncis + 1), qm2ds%eta_tz)
+        rhoTZ = rhoTZ + qm2ds%eta_tz
+        z_converged = .true.
+    end subroutine add_response
+
+    subroutine try_cis_pcg(nc)
+        use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+        integer, intent(in) :: nc
+        integer :: occ, virt, k, iter
+        _REAL_, allocatable :: gap(:), r(:), p(:), hp(:), z(:)
+        _REAL_ :: rz, rz_new, curvature, alpha, residual
+
+        allocate(gap(nc), r(nc), p(nc), hp(nc), z(nc))
+        k = 0
+        do occ = 1, qm2ds%Np
+            do virt = qm2ds%Np + 1, qm2ds%Nb
+                k = k + 1
+                gap(k) = qm2ds%ehf(virt) - qm2ds%ehf(occ)
+            end do
+        end do
+        if (.not. all(ieee_is_finite(gap)) .or. any(gap == 0.d0)) then
+            write (6, *) 'Cannot precondition the Z response with a zero or nonfinite orbital gap'
+            call mexit(6, 1)
+        end if
+        if (any(gap < 0.d0)) return
+
+        associate (b => qm2ds%tz_scratch(:2*nc), x => qm2ds%tz_scratch(2*nc+1:4*nc), &
+                   lx => qm2ds%tz_scratch(4*nc+1:6*nc))
+            ! Project the source onto (b,-b) and start from the orbital-gap estimate.
+            r = 0.5d0*(b(:nc) - b(nc+1:))
+            x(:nc) = r/gap
+            call apply_cis(x(:nc), gap, hp)
+            r = r - hp
+            do iter = 1, max(qm2ds%icount_M, 100)
+                ! Leave room for roundoff when reconstructing the two residual halves.
+                if (norm2(r) < 0.5d0*qm2ds%ftol0) exit
+                z = r/gap
+                rz_new = dot_product(r, z)
+                if (.not. ieee_is_finite(rz_new) .or. rz_new <= 0.d0) return
+                if (iter == 1) then
+                    p = z
+                else
+                    p = z + (rz_new/rz)*p
+                end if
+                rz = rz_new
+                call apply_cis(p, gap, hp)
+                curvature = dot_product(p, hp)
+                if (.not. ieee_is_finite(curvature) .or. curvature <= 0.d0) return
+                alpha = rz/curvature
+                x(:nc) = x(:nc) + alpha*p
+                r = r - alpha*hp
+            end do
+
+            ! Verify both halves with the original operator before changing the density.
+            x(nc+1:) = x(:nc)
+            call Lxi_testing(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, qm2ds, &
+                qmmm_struct, x, lx, solvent_model_1)
+            residual = norm2(b - lx)
+            if (ieee_is_finite(residual) .and. residual < qm2ds%ftol0) call add_response()
+        end associate
+    end subroutine try_cis_pcg
+
+    subroutine apply_cis(p, gap, hp)
+        _REAL_, intent(in) :: p(qm2ds%Ncis), gap(qm2ds%Ncis)
+        _REAL_, intent(out) :: hp(qm2ds%Ncis)
+        integer :: n, no, nv
+
+        n = qm2ds%Nb
+        no = qm2ds%Np
+        nv = qm2ds%Nh
+        ! Form C_v p C_o^T + transpose. The factor of two cancels the average in packing('s').
+        call dgemm('N', 'N', n, no, nv, 1.d0, qm2ds%vhf(:,no+1:n), n, p, nv, 0.d0, qm2ds%eta, n)
+        call dgemm('N', 'T', n, n, no, 2.d0, qm2ds%eta, n, qm2ds%vhf, n, 0.d0, qm2ds%xi, n)
+        call packing(n, qm2ds%xi, qm2ds%xis, 's')
+        call Vxi_pack(qm2_params, qmmm_mpi, qm2_struct, qm2ds, qmmm_struct, qm2ds%xis, qm2ds%etas)
+        call unpacking(n, qm2ds%etas, qm2ds%xi, 's')
+        call dgemm('N', 'N', n, no, n, 1.d0, qm2ds%xi, n, qm2ds%vhf, n, 0.d0, qm2ds%eta, n)
+        call dgemm('T', 'N', nv, no, n, 1.d0, qm2ds%vhf(:,no+1:n), n, qm2ds%eta, n, 0.d0, hp, nv)
+        hp = hp + gap*p
+    end subroutine apply_cis
 end subroutine solve_rhotz_response
