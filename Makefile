@@ -426,6 +426,8 @@ LINK =  $(LINALG)
 nexmd.exe: $(OBJSQM) $(OBJLIB) $(OBJNAESMD) $(OBJSFF)
 	$(FC) $(LDFLAGS) -o nexmd.exe $(OBJNAESMD) $(OBJSQM) $(OBJLIB) $(OBJSFF) $(LINK) 
 		
+$(OBJDIR)/$(SQMDIR)/qm2_get_qm_forces.o $(OBJDIR)/$(SQMDIR)/qm2_get_exc_forces.o \
+$(OBJDIR)/$(SQMDIR)/dcart2.o $(OBJDIR)/$(NAESMDDIR)/dcart_xpm_module.o: $(OBJDIR)/$(SQMDIR)/qm2_fock_d.o
 $(OBJDIR)/$(SQMDIR)/dcart1.o $(OBJDIR)/$(NAESMDDIR)/nacT_analytic.o: $(OBJDIR)/$(NAESMDDIR)/dcart_xpm_module.o
 
 clean :
