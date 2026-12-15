@@ -558,7 +558,7 @@ subroutine sqm_read_and_alloc(qmmm_nml, qmmm_scratch, qmmm_div, qmmm_opnq, qmmm_
     integer, intent(out)::dav_guess ! use (1) or not (0) guess for davidson and (2) for XL-BOXMD
     integer, intent(out)::dav_maxcyc !Maximum cycles for davidson, negative for fixed number of cycles
     _REAL_, intent(out)::ftol !   Min tolerance (|emin-eold|)
-    _REAL_, intent(out)::ftol0!  Davidson residual RMS and Z-response norm tolerance
+    _REAL_, intent(out)::ftol0!  Davidson and Z-response residual RMS tolerance
     _REAL_, intent(out)::ftol1 ! Accept.tol.for residual norm
 
     !local
@@ -732,7 +732,7 @@ subroutine sqm_read_and_alloc(qmmm_nml, qmmm_scratch, qmmm_div, qmmm_opnq, qmmm_
     exst_method = 1 ! CI singles
     dav_guess = 0 ! use previous davidson result as guess
     ftol = 0.d-5   ! Min tolerance (|emin-eold|)
-    ftol0 = 1.d-5 !  Davidson residual RMS and Z-response norm tolerance
+    ftol0 = 1.d-5 !  Davidson and Z-response residual RMS tolerance
     ftol1 = 1.d-4 ! Accept.tol.for residual norm
     dav_maxcyc = 100 ! Maximum cycles for davidson diagonalization
 
@@ -1005,7 +1005,7 @@ subroutine sqm_read_and_alloc(qmmm_nml, qmmm_scratch, qmmm_div, qmmm_opnq, qmmm_
     ! --- End Variable QM water region ---
     call float_legal_range('QMMM: (Force Criterion for Geometry Optimization) ', grms_tol, 0.0D0, 1.0D0)
     call int_legal_range('QMMM: (Print results every ntpr cycles ) ', ntpr, 0, 99999999)
-    call float_legal_range('QMMM: (Davidson residual RMS and Z-response norm tolerance) ', ftol0, 1.0D-16, 1.0D0)
+    call float_legal_range('QMMM: (Davidson and Z-response residual RMS tolerance) ', ftol0, 1.0D-16, 1.0D0)
     call int_legal_range('QMMM: (Solvent Model ) ', solvent_model, 0, 3)
     call int_legal_range('QMMM: (Potential Type) ', potential_type, 1, 2)
     call float_legal_range('QMMM: (Onsager Radius) ', onsager_radius, 1.0D0, 1.0D9)

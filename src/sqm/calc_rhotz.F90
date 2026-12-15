@@ -235,8 +235,8 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
                 qm2ds%tz_scratch(j) - qm2ds%tz_scratch(4*qm2ds%Np*qm2ds%Nh + j)
             f = f + abs(qm2ds%tz_scratch(6*qm2ds%Np*qm2ds%Nh + j)**2)
         end do
-! If converged, exit
-        if (f .lt. qm2ds%ftol0**2) then ! converged
+        f = sqrt(f/(2*qm2ds%Ncis))
+        if (f <= qm2ds%ftol0) then
             call add_response()
             exit
         end if
@@ -251,7 +251,7 @@ subroutine solve_rhotz_response(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, 
         else
             write (6, *) 'State pair, iteration limit: ', state_i, state_j, max(qm2ds%icount_M, 100)
         end if
-        write (6, *) 'Squared residual, threshold: ', f, qm2ds%ftol0**2
+        write (6, *) 'Residual RMS, threshold: ', f, qm2ds%ftol0
         call mexit(6, 1)
     end if
 
@@ -293,7 +293,7 @@ contains
             r = r - hp
             do iter = 1, max(qm2ds%icount_M, 100)
                 ! Leave room for roundoff when reconstructing the two residual halves.
-                if (norm2(r) < 0.5d0*qm2ds%ftol0) exit
+                if (norm2(r)/sqrt(dble(nc)) <= 0.5d0*qm2ds%ftol0) exit
                 z = r/gap
                 rz_new = dot_product(r, z)
                 if (.not. ieee_is_finite(rz_new) .or. rz_new <= 0.d0) return
@@ -315,8 +315,8 @@ contains
             x(nc+1:) = x(:nc)
             call Lxi_testing(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, qm2ds, &
                 qmmm_struct, x, lx, solvent_model_1)
-            residual = norm2(b - lx)
-            if (ieee_is_finite(residual) .and. residual < qm2ds%ftol0) call add_response()
+            residual = norm2(b - lx)/sqrt(2.d0*nc)
+            if (ieee_is_finite(residual) .and. residual <= qm2ds%ftol0) call add_response()
         end associate
     end subroutine try_cis_pcg
 
