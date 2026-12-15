@@ -36,7 +36,8 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
     integer i, j, lprint
     integer iseed, ip, ih, j0, Mx0, imin, one, iloops
     integer kflag, nd, nd1, nd1_old, j1
-    integer :: iter = 0, max_iter = 200 ! max iteration for Davidson when not converged
+    integer :: iter
+    integer, parameter :: max_iter = 200
 
     integer Lt, Mb
 !
@@ -53,6 +54,7 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
 
     nd = qm2ds%nd
 
+    iter = 0
     iloops = 0
 
     if (qm2ds%dav_guess == 0) then
@@ -163,6 +165,7 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
         end do
 
 ! try to find vector new vectors in the batch:
+        kflag = 0
         call davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, qm2ds, &
             qmmm_struct, qm2ds%Ncis, lprint, qm2ds%ftol0, qm2ds%ftol1, qm2ds%ferr, &
             qm2ds%Np, qm2ds%Nh, j0, j1, &
@@ -208,7 +211,7 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
             write (6, *) 'Could not go further ', j0, ' vectors'
             write (6, *) 'program stops here after', max_iter, ' iterations '
             write (6, *) '***********************************'
-            stop
+            call mexit(6, 1)
         end if
 
         goto 10
@@ -468,7 +471,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
     if (lprint .gt. 4) write (6, *) 'COUNT=', icount, 'Exp=', nd1
     if (icount .gt. qm2ds%icount_M) then
         write (6, *) "Number of davidson iterations exceeded, exiting"
-        stop
+        call mexit(6, 1)
     end if
     if (lprint .gt. 4) write (6, *) 'nd1,nd1_old,j0,j1', nd1, nd1_old, j0, j1
 
@@ -714,7 +717,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 ! FIND eigenvalue, residual vectors and residual norm:
 ! print results of this iteration and check for converged vectors
 
-    if (lprint .gt. 1) write (6, *) 'eigenvalues and residual norm'
+    if (lprint .gt. 1) write (6, *) 'eigenvalues and residual RMS (total, Y)'
     n = 0
     m = 0
 
@@ -737,12 +740,14 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
             call clearing(M4, eta(1 + M4))
         end if
 
-        f2 = f2 + f3 !f(x) + f(y)
+        ! CIS has M4 residual components (X), RPA has 2*M4 (X and Y).
+        f2 = sqrt((f2 + f3)/(idav*M4))
+        f3 = sqrt(f3/M4)
         if (f2 .le. ftol0) then ! Converged vector
             n = n + 1
             call dcopy(2*M4, v0(1, j0 + n), one, v0(1, j), one) !Move converged vector to beginning
             e0(j0 + n) = f1 !move converged energy to beginning
-            ferr(j0 + n) = abs(f2) + abs(f3) !
+            ferr(j0 + n) = f2
 
             if (lprint .gt. 3) then
                 write (6, "(3i5,1x,2f14.9,2g10.3,2x,A)") &

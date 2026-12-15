@@ -7,14 +7,17 @@
 ! CML this subroutine, as well as DCART1() and qm2_get_exc_forces(), since they are based
 ! CML on the same subroutine. 7/13/12
 
-subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_struct, dxyzqm, xisu, xyz_in) ! CML add coordinates passed in 7/13/12
+subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_struct, &
+    dxyzqm, xisu_left, xisu_right, xyz_in, skew)
 !Current code maintained by: Ross Walker (TSRI 2004)
 
-!This routine calculates the derivatives of the energy for QM-QM
-!interactions.
+! Explicit integral derivative of 2 <left, G(right)> for QM-QM interactions.
+! Both packed densities must have the same symmetry, selected by skew.
+! The right density forms the Fock action; the left density contracts it.
+! For left=right this is the existing state-gradient quadratic contraction.
 
 ! xyz_in - QM Atom Coordinates
-! dxyzqm  - Returned with the forces in for each QM atom.
+! dxyzqm - Accumulated positive energy-gradient contribution (kcal/mol/angstrom).
 
     use constants, only : EV_TO_KCAL
     use ElementOrbitalIndex, only : MaxValenceOrbitals
@@ -40,13 +43,15 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
 !Passed in
     _REAL_, intent(inout) :: dxyzqm(3, qmmm_struct%nquant_nlink)
     _REAL_, intent(in) :: xyz_in(3, qmmm_struct%nquant_nlink)        ! CML Just in case we don't update coords in qmmm_struct 7/13/12
-    _REAL_, intent(in) :: xisu(qm2ds%Nb*(qm2ds%Nb + 1)/2) ! CML 7/13/12
+    _REAL_, intent(in) :: xisu_left(qm2ds%Nb*(qm2ds%Nb + 1)/2)
+    _REAL_, intent(in) :: xisu_right(qm2ds%Nb*(qm2ds%Nb + 1)/2)
+    logical, intent(in) :: skew
 !Local
 
     _REAL_ e_repul(22) !Used when qmqm_erep_incore = false
     _REAL_ pair_force(3)
     integer loop_count !Keeps track of number of times through nquant * (nquant-1)/2 loop
-    _REAL_ psum(MaxValenceOrbitals**2*3)
+    _REAL_ psum_left(MaxValenceOrbitals**2*3), psum_right(MaxValenceOrbitals**2*3)
     _REAL_ xyz_qmi(3), xyz_qmj(3), vec_qm_qm1, vec_qm_qm2, vec_qm_qm3
     integer natqmi, natqmj, qmitype, qmjtype
     integer ii, iif, iil, jj, jjf, jjl, ij
@@ -101,7 +106,8 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
                     do J = jjf, I
                         IJ = IJ + 1
                         K = K + 1
-                        psum(IJ) = xisu(K)
+                        psum_left(IJ) = xisu_left(K)
+                        psum_right(IJ) = xisu_right(K)
                     end do
                 end do
 ! GET SECOND ATOM FIRST ATOM INTERSECTION
@@ -111,24 +117,26 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
                     do J = jjf, jjl
                         IJ = IJ + 1
                         K = K + 1
-                        psum(IJ) = xisu(K)
+                        psum_left(IJ) = xisu_left(K)
+                        psum_right(IJ) = xisu_right(K)
                     end do
                     K = L + iif - 1
                     do L = iif, I
                         K = K + 1
                         IJ = IJ + 1
-                        psum(IJ) = xisu(K)
+                        psum_left(IJ) = xisu_left(K)
+                        psum_right(IJ) = xisu_right(K)
                     end do
                 end do
                 do K = 1, 3
                     xyz_qmi(K) = xyz_qmi(K) + halfChange
                     call qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
-                        psum, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                        jjl, AA)
+                        psum_left, psum_right, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
+                        jjl, AA, skew)
                     xyz_qmi(K) = xyz_qmi(K) - change
                     call qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
-                        psum, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
-                        jjl, EE)
+                        psum_left, psum_right, ii, jj, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, natqmj, iif, iil, jjf, &
+                        jjl, EE, skew)
                     xyz_qmi(K) = xyz_qmi(K) + halfChange
 
                     DERIV = (EE - AA)*EV_TO_KCAL*onechange
@@ -144,8 +152,8 @@ subroutine dcart2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qm2ds, qmmm_st
 end subroutine dcart2
 
 subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct, &
-    P, iqm, jqm, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, & ! CML 7/13/12
-    natqmj, iif, iil, jjf, jjl, DENER)
+    P_left, P_right, iqm, jqm, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, & ! CML 7/13/12
+    natqmj, iif, iil, jjf, jjl, DENER, skew)
 !***********************************************************************
 !
 ! Ross Walker (SDSC, 2006) : Do 'Pseudo' Numerical Derivatives for QM
@@ -171,11 +179,12 @@ subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct,
     type(qm2_structure), intent(inout) :: qm2_struct
     type(qmmm_struct_type), intent(inout) :: qmmm_struct
     type(qm2_rij_eqns_structure), intent(inout) :: qm2_rij_eqns
-    _REAL_ P(*)
+    _REAL_, intent(in) :: P_left(*), P_right(*)
     _REAL_, intent(in)  :: xyz_qmi(3), xyz_qmj(3)
     integer, intent(in) :: iqm, jqm, natqmi, natqmj, qmitype, qmjtype
     integer, intent(in) :: iif, iil, jjf, jjl
     _REAL_, intent(out) :: DENER
+    logical, intent(in) :: skew
 
 ! Local
     integer :: n_atomic_orbi, n_atomic_orbj
@@ -306,7 +315,7 @@ subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct,
     ! below regarding UHF vs. RHF. Since W2Fock_atompair() is designed for SQM and for
     ! the ground state density matrix, it assumes that the DM, as represented in the MO
     ! basis, has 2 on the diagonal instead of 1, so the AO off-diagonal elements are also
-    ! doubled. However, P (i.e. xi) is not created under this assumption, thanks to the
+    ! doubled. However, P_right (i.e. xi) is not created under this assumption, thanks to the
     ! adaptation from the old CEO code. The problem lies in that W2Fock_atompair() updates the F
     ! matrix with values which are HALF of what they should be. To counter this effect,
     ! F is divided by two before passing it in to the function. The function will replace
@@ -318,14 +327,18 @@ subroutine qm2_dhc2(qm2_params, qmmm_nml, qm2_rij_eqns, qm2_struct, qmmm_struct,
     F = F/2.0d0
 
     ! 2-center 2-electron contribution to the Fock matrix
-    call W2Fock_atompair(W, F, P, n_atomic_orbj, n_atomic_orbi, &
-        firstIndexAO_j, firstIndexAO_i, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index)
-    call W2Fock_atompair(W, F, P, n_atomic_orbi, n_atomic_orbj, &
-        firstIndexAO_i, firstIndexAO_j, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index)
+    ! Use the same symmetric-only Coulomb contraction as the Vxi action.
+    ! For a skew density, retain exchange and leave the onsite H unchanged.
+    call W2Fock_atompair(W, F, P_right, n_atomic_orbj, n_atomic_orbi, &
+        firstIndexAO_j, firstIndexAO_i, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index, skew=skew)
+    call W2Fock_atompair(W, F, P_right, n_atomic_orbi, n_atomic_orbj, &
+        firstIndexAO_i, firstIndexAO_j, qmmm_struct%W2Fock_atompair_initialized, qmmm_struct%w_index, skew=skew)
 
     F = F*2.0d0
 
-    EE = qm2_helect2(n_atomic_orbi + n_atomic_orbj - 1, P, H, F)   ! CML 7/13/12
+    ! F-H is twice the action on P_right. The existing packed weights and
+    ! final factor of two give 2 <P_left, G(P_right)> for either symmetry.
+    EE = qm2_helect2(n_atomic_orbi + n_atomic_orbj - 1, P_left, H, F)
     ! SQM uses only RHF, so we need to multiply by 2 for the upper triangle.
     ! If UHF is implemented in the future, we need to make sure we calculate the
     ! upper triangle of the matrix as well. CML 6/26/12

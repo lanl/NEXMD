@@ -101,7 +101,7 @@ contains
         end if
         call cpu_time(t_start)
         if ((sim%naesmd%dynam_type .eq. 'mf') .or. (sim%naesmd%dynam_type .eq. 'aimc')) then
-            call deriv_MF(sim, 0)
+            call deriv_MF(sim, 0, .false.)
         else
             sim%naesmd%ihop = sim%qmmm%state_of_interest
             call deriv(sim, sim%naesmd%ihop)
@@ -284,7 +284,7 @@ contains
 
         call cpu_time(t_start)
         if ((sim%naesmd%dynam_type .eq. 'mf') .or. (sim%naesmd%dynam_type .eq. 'aimc')) then
-            call deriv_MF(sim, 0)
+            call deriv_MF(sim, 0, .false.)
         else
             call deriv(sim, sim%naesmd%ihop)
         end if

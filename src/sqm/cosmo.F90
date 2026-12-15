@@ -354,12 +354,14 @@ subroutine diegrd(qm2_params, qmmm_nml, cosmo_c_struct, qmmm_struct, dxyz)
                     db(1, 3) = 6*qqi2*xx(1)*rm2
                     db(2, 6) = 6*qqi2*xx(2)*rm2
                     db(3, 10) = 6*qqi2*xx(3)*rm2
-                    db(1, 5) = db(2, 6)
-                    db(2, 5) = db(1, 3)
-                    db(1, 8) = db(3, 10)
-                    db(3, 8) = db(1, 3)
-                    db(2, 9) = db(3, 10)
-                    db(3, 9) = db(2, 6)
+                    ! d(x*y)/dx = y, whereas d(x*x)/dx = 2*x.
+                    ! Mixed quadrupoles need half the diagonal angular derivative.
+                    db(1, 5) = 0.5d0*db(2, 6)
+                    db(2, 5) = 0.5d0*db(1, 3)
+                    db(1, 8) = 0.5d0*db(3, 10)
+                    db(3, 8) = 0.5d0*db(1, 3)
+                    db(2, 9) = 0.5d0*db(3, 10)
+                    db(3, 9) = 0.5d0*db(2, 6)
                 end if
                 do j = 1, min(10, (idel*(idel + 1))/2)
                     ff = -ff0*cosmo_c_struct%qdenet(iden + j, 3)
@@ -489,12 +491,14 @@ subroutine diegrd2(qm2_params, qmmm_nml, cosmo_c_struct, qmmm_struct, dxyz, dens
                     db(1, 3) = 6*qqi2*xx(1)*rm2
                     db(2, 6) = 6*qqi2*xx(2)*rm2
                     db(3, 10) = 6*qqi2*xx(3)*rm2
-                    db(1, 5) = db(2, 6)
-                    db(2, 5) = db(1, 3)
-                    db(1, 8) = db(3, 10)
-                    db(3, 8) = db(1, 3)
-                    db(2, 9) = db(3, 10)
-                    db(3, 9) = db(2, 6)
+                    ! d(x*y)/dx = y, whereas d(x*x)/dx = 2*x.
+                    ! Mixed quadrupoles need half the diagonal angular derivative.
+                    db(1, 5) = 0.5d0*db(2, 6)
+                    db(2, 5) = 0.5d0*db(1, 3)
+                    db(1, 8) = 0.5d0*db(3, 10)
+                    db(3, 8) = 0.5d0*db(1, 3)
+                    db(2, 9) = 0.5d0*db(3, 10)
+                    db(3, 9) = 0.5d0*db(2, 6)
                 end if
                 do j = 1, min(10, (idel*(idel + 1))/2)
                     ff = -ff0*density2(iden + j) !fir term
@@ -578,7 +582,7 @@ end subroutine cosmo_1
 !CALCULATE CAVITY CHARGES FOR TRIANGULAR DENSITY MATRIX
 !AND STORE IN MODULE VARIABLES
 !^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p)
+subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p, include_nuclei)
     use cosmo_C, only : cosmo_C_structure, a0, ev
     use qm2_params_module, only : qm2_params_type
     use qmmm_nml_module, only : qmmm_nml_type
@@ -588,6 +592,8 @@ subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p)
     type(qm2_params_type), intent(inout) :: qm2_params
     type(cosmo_C_structure), intent(inout) :: cosmo_c_struct
     _REAL_, dimension(cosmo_c_struct%mpack)::p ! triangular density matrix
+    logical, intent(in) :: include_nuclei
+    ! Transition/difference densities exclude nuclei without altering column 1.
     _REAL_, dimension(:, :), allocatable :: A
     integer, dimension(:), allocatable :: IPIV
     integer i, iat, im, j, INFO
@@ -605,8 +611,9 @@ subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p)
     do i = 1, cosmo_c_struct%lm61
         ! one-center electronic "charges"
         cosmo_c_struct%qdenet(i, 2) = cosmo_c_struct%gden(i)*p(cosmo_c_struct%ipiden(i))
-        ! one-center "charges" - electronic and nuclear
-        cosmo_c_struct%qdenet(i, 3) = cosmo_c_struct%qdenet(i, 2) + cosmo_c_struct%qdenet(i, 1)
+        ! Active source: electronic charges, plus nuclei only for total density.
+        cosmo_c_struct%qdenet(i, 3) = cosmo_c_struct%qdenet(i, 2)
+        if (include_nuclei) cosmo_c_struct%qdenet(i, 3) = cosmo_c_struct%qdenet(i, 3) + cosmo_c_struct%qdenet(i, 1)
     end do
 
     !  NOW CALCULATE PHIEL FROM BMAT*QDENEL
@@ -620,7 +627,8 @@ subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p)
         cosmo_c_struct%phinet(i, 2) = phi;
         ! cosmo_c_struct%phinet(:,1) contains potential at SAS tiles
         ! from core charge monopoles
-        cosmo_c_struct%phinet(i, 3) = cosmo_c_struct%phinet(i, 1) + phi
+        cosmo_c_struct%phinet(i, 3) = phi
+        if (include_nuclei) cosmo_c_struct%phinet(i, 3) = cosmo_c_struct%phinet(i, 1) + cosmo_c_struct%phinet(i, 3)
     end do
 
     !  NOW CALCULATE QSCEL FROM A*QSCEL = -PHIEL
@@ -636,7 +644,8 @@ subroutine cosmo_1_tri(qm2_params, qmmm_nml, cosmo_c_struct, p)
     do i = 1, cosmo_c_struct%nps
         iat = cosmo_c_struct%iatsp(i)
         cosmo_c_struct%qscnet(i, 2) = -cosmo_c_struct%fepsi*cosmo_c_struct%qscnet(i, 2) ! scaling with COSMO factor
-        cosmo_c_struct%qscnet(i, 3) = cosmo_c_struct%qscnet(i, 1) + cosmo_c_struct%qscnet(i, 2) ! core + electrons
+        cosmo_c_struct%qscnet(i, 3) = cosmo_c_struct%qscnet(i, 2)
+        if (include_nuclei) cosmo_c_struct%qscnet(i, 3) = cosmo_c_struct%qscnet(i, 1) + cosmo_c_struct%qscnet(i, 3)
         cosmo_c_struct%qscat(iat) = cosmo_c_struct%qscat(iat) + cosmo_c_struct%qscnet(i, 3) ! ???
     end do
     return

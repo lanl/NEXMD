@@ -56,7 +56,7 @@ subroutine deriv(sim, state) ! , xyz_in)
         !surface derivatives)
         if ((simpoint%cosmo%solvent_model .gt. 0) .and. (simpoint%cosmo%solvent_model .ne. 10)) then
             if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !have to specify simpoint%cosmo%ceps here because of division by 0 when eq 1
-                call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2%den_matrix) !put simpoint%dav%den_matrix in the right place
+                call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2%den_matrix, .true.) !put simpoint%dav%den_matrix in the right place
                 call diegrd(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test) !derivative
             elseif (simpoint%cosmo%potential_type .eq. 2) then
                 call rcnfldgrad(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2, simpoint%qmmm, dxyz1_test, &
@@ -122,21 +122,22 @@ subroutine deriv(sim, state) ! , xyz_in)
             call packing(simpoint%dav%Nb, simpoint%dav%rhoLZ, simpoint%dav%tz_scratch(simpoint%dav%nb**2 + 1), 'u')
             !vacuum derivative
             call dcart2(simpoint%qparams, simpoint%qnml, simpoint%rij, simpoint%qm2, simpoint%dav, &
-                simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(1), simpoint%qmmm%qm_coords)
+                simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(1), simpoint%dav%tz_scratch(1), simpoint%qmmm%qm_coords, .false.)
             call dcart2(simpoint%qparams, simpoint%qnml, simpoint%rij, simpoint%qm2, simpoint%dav, &
                 simpoint%qmmm, dxyz1, simpoint%dav%tz_scratch(simpoint%dav%nb**2 + 1), &
-                simpoint%qmmm%qm_coords)
+                simpoint%dav%tz_scratch(simpoint%dav%nb**2 + 1), simpoint%qmmm%qm_coords, .true.)
             if (simpoint%cosmo%solvent_model .eq. 1) then
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then
-                    simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%tz_scratch(1)) !Fill Electronic Chrages
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%tz_scratch(1), .false.) !Fill Electronic Chrages
                     call diegrd(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test); !derivative
+                    ! diegrd differentiates (1/2) Qt^T K Qt; the LR term is Qt^T K' Qt.
+                    dxyz1 = dxyz1 + 2.d0*dxyz1_test
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
                     call rcnfldgrad_full(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qm2, simpoint%qmmm, dxyz1_test, &
                         simpoint%dav%rhoLZ, simpoint%dav%nb);
+                    dxyz1 = dxyz1 + 0.5*dxyz1_test
                 end if
             end if
-            dxyz1 = dxyz1 + 0.5*dxyz1_test
 
             do i = 1, simpoint%qmmm%nquant_nlink
                 do j = 1, 3
@@ -164,8 +165,7 @@ subroutine deriv(sim, state) ! , xyz_in)
 
                 !calculate derivatives
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !simpoint%cosmo%ceps.gt.1.0 because of glitch in cosmo subroutines
-                    simpoint%cosmo%qscnet(:, 1) = 0.d0; simpoint%cosmo%qdenet(:, 1) = 0.d0; !Clear Nuclear Charges
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ) !fill solvent charges
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ, .false.) !fill solvent charges
                     call cosmo_1_tri_2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT, density2, charges2, acharges2) !fill solute charges
                     call diegrd2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test, density2, charges2, acharges2) !derivative
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
@@ -184,8 +184,9 @@ subroutine deriv(sim, state) ! , xyz_in)
             !State Specific Model
             if (simpoint%cosmo%solvent_model .eq. 4) then
                 write (6, *) 'WARNING:DERIVATIVES FOR STATE SPECIFIC SOLVENT ARE NONVARIATIONAL'
-                !Get relaxed density matrix for the state specific state
-                simpoint%dav%rhoT = 0; simpoint%dav%rhoTZ = 0;
+                ! Keep rhoTZ: the packed, relaxed density of target state ihop.
+                ! Rebuild only rhoT for the solvent reference state using doZ.
+                simpoint%dav%rhoT = 0;
                 call calc_rhotz(simpoint%qparams, simpoint%qnml, simpoint%qmpi, &
                     simpoint%cosmo, simpoint%qm2, simpoint%dav, simpoint%qmmm, &
                     simpoint%qmmm%state_of_interest, simpoint%dav%rhoT, simpoint%cosmo%doZ); !rhoT will be rhoTZ_k
@@ -196,7 +197,7 @@ subroutine deriv(sim, state) ! , xyz_in)
 
                 !Excited State Part
                 if ((simpoint%cosmo%potential_type .eq. 3) .and. (simpoint%cosmo%ceps .gt. 1.0)) then !simpoint%cosmo%ceps.gt.1.0 because of singularity in cosmo subroutines
-                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT) !fill solvent charges
+                    call cosmo_1_tri(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoT, .false.) !fill solvent charges
                     call cosmo_1_tri_2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%dav%rhoTZ, density2, charges2, acharges2) !fill solute charges
                     call diegrd2(simpoint%qparams, simpoint%qnml, simpoint%cosmo, simpoint%qmmm, dxyz1_test, density2, charges2, acharges2) !derivative
                 elseif (simpoint%cosmo%potential_type .eq. 2) then
@@ -333,7 +334,7 @@ end subroutine deriv
 !
 ! Subroutine for analytic and numerical derivatives of ALL ground and excited states
 ! Used for Mean-Field Propagation
-subroutine deriv_MF(sim, restart_flag)
+subroutine deriv_MF(sim, restart_flag, project_initial_nact)
     use communism
     use AIMC_type_module, only : AIMC_type
 
@@ -358,6 +359,7 @@ subroutine deriv_MF(sim, restart_flag)
     _REAL_ vtemp(sim%excN), vgstemp
     _REAL_ NACR(sim%naesmd%natom*3)
     integer, intent(in) :: restart_flag !Flag for restarting (1) or not (0)
+    logical, intent(in) :: project_initial_nact
     integer ::state, state1, state2, n, i, j ! excited state where derivatives are calculated
     simpoint => sim
     namd => sim%naesmd
@@ -385,6 +387,7 @@ subroutine deriv_MF(sim, restart_flag)
         do state2 = state1 + 1, n
             call nacR_analytic_wrap(simpoint, state1, state2, NACR)
             NACR = sim%naesmd%sgn(state1, state2)*NACR
+            if (project_initial_nact) call project_initial_pair(namd, state1, state2, NACR)
             if ((sim%naesmd%dynam_type .eq. 'aimc' .or. sim%naesmd%dynam_type .eq. 'mf' .or. sim%lprint .ge. 1) .and. restart_flag == 0) then
                 if (sim%naesmd%icontw .eq. sim%naesmd%nstepw .or. sim%naesmd%tfemto .eq. 0.0d0) then
                     write (sim%outfile_6, 451) sim%naesmd%tfemto, state1, state2, (NACR(3*j - 2), NACR(3*j - 1), NACR(3*j), j=1, sim%naesmd%natom)

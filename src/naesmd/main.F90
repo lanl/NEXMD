@@ -232,6 +232,7 @@ contains
         integer, intent(in) :: Nsim_max
         integer, intent(in) :: restart_flag
         integer nstep0
+        logical :: project_initial_nact
         _REAL_ t_start, t_finish
         character(100) ::  filename
         integer drops
@@ -312,10 +313,14 @@ contains
         sim%naesmd%vmdqt(1:sim%excN) = sim%naesmd%Omega(1:sim%excN) + sim%naesmd%vgs
 
         !Calculate derivatives
+        project_initial_nact = .false.
         call cpu_time(t_start)
         if (sim%qmmm%ideriv .gt. 0) then
             if (((sim%naesmd%dynam_type .eq. 'mf') .or. (sim%naesmd%dynam_type .eq. 'aimc'))) then
-                call deriv_MF(sim, restart_flag)
+                ! Reuse the force calculation only for the initial NAC-T output.
+                project_initial_nact = restart_flag == 0 .and. sim%naesmd%tfemto == 0.d0 .and. &
+                    sim%naesmd%state == 'exct' .and. sim%lprint >= 1 .and. sim%ibo /= 1
+                call deriv_MF(sim, restart_flag, project_initial_nact)
             else
                 call deriv(sim, sim%naesmd%ihop)
             end if
@@ -334,7 +339,8 @@ contains
         !##########################################################
         sim%naesmd%icontw = 1
 
-        if (sim%naesmd%tfemto == 0.0d0) call writeoutputini(sim, sim%ibo, sim%naesmd%yg, sim%naesmd%yg_new, sim%lprint)
+        if (sim%naesmd%tfemto == 0.0d0) call writeoutputini(sim, sim%ibo, sim%naesmd%yg, &
+            sim%naesmd%yg_new, sim%lprint, project_initial_nact)
 
 7       format(' ', A12, ' ', A35, A2)
 8       format(' ', A27, '  ', A30, A2)

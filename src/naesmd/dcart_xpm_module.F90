@@ -144,7 +144,7 @@ contains
 
     subroutine qm2_dhc1(qm2_rij_eqns, qm2_params, qmmm_nml, qm2_struct, qmmm_struct, &
         P, iqm, jqm, qmitype, qmjtype, xyz_qmi, xyz_qmj, natqmi, & ! CML 7/13/12
-        natqmj, iif, iil, jjf, jjl, F)
+        natqmj, iif, iil, jjf, jjl, F, Wout)
         !***********************************************************************
         !
         ! Ross Walker (SDSC, 2006) : Do 'Pseudo' Numerical Derivatives for QM
@@ -175,6 +175,7 @@ contains
         integer, intent(in) :: iqm, jqm, natqmi, natqmj, qmitype, qmjtype
         integer, intent(in) :: iif, iil, jjf, jjl
         _REAL_, intent(out) :: F(:)
+        _REAL_, intent(out), optional :: Wout(:)
 
         ! Local
         integer :: n_atomic_orbi, n_atomic_orbj
@@ -283,8 +284,11 @@ contains
 
             deallocate (ww)
             call Rotate2Center2Electron(W, i_dimension, j_dimension, rotationMatrix)
+            KR = i_dimension*j_dimension
 
         end if ! ((n_atomic_orbi.ge.9) .and. (n_atomic_orbj.ge.9))
+
+        if (present(Wout)) Wout(1:KR) = W(1:KR)
 
         ! calculate the core-core contribution to the H matrix
         ii = qm2_params%pascal_tri2(firstIndexAO_i)
