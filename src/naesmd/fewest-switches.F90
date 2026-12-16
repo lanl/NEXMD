@@ -275,6 +275,8 @@ contains
             yg_new(sim%naesmd%ihop + sim%excN) = ytemp4
             yg_new(sim%naesmd%ihop + 2*sim%excN) = ytemp5
         end if
+        if (sim%naesmd%ihop .ne. ihopavant) call deriv2naesmd_accel(sim)
+
         ! Evaluation of other crossings that do not involve the sim%naesmd%ihop sim%naesmd%state
         !*************************************************************
         ininonhop = 1
