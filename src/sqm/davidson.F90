@@ -37,6 +37,7 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
     integer iseed, ip, ih, j0, Mx0, imin, one, iloops
     integer kflag, nd, nd1, nd1_old, j1
     integer :: iter
+    logical :: full_cis, retry
     integer, parameter :: max_iter = 200
 
     integer Lt, Mb
@@ -56,6 +57,8 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
 
     iter = 0
     iloops = 0
+    full_cis = qm2ds%idav == 1 .and. qm2ds%mdflag >= 0 .and. qm2ds%irflag <= 1
+    retry = .false.
 
     if (qm2ds%dav_guess == 0) then
         qm2ds%istore = 0 ! overwriting qm2ds%istore to not use guess
@@ -135,6 +138,8 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
         iloops = iloops + 1
         j1 = min(j1, (qm2ds%Mx - j0))
         nd1 = min(j1 + 2, nd/2)
+        if (retry) nd1 = min(2*j1, nd/2)
+        if (full_cis) nd1 = min(nd1, qm2ds%Ncis)
 
         if (lprint .gt. 3) then
             write (6, *)
@@ -174,7 +179,22 @@ subroutine davidson(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
             qm2ds%rrwork(4*qm2ds%Ncis + 1), &
             nd, nd1, qm2ds%vexp1, qm2ds%vexp, qm2ds%ray, qm2ds%rayv, qm2ds%rayvL, &
             qm2ds%rayvR, qm2ds%raye, qm2ds%raye1, &
-            qm2ds%ray1, qm2ds%ray1a, qm2ds%ray2, qm2ds%idav, qm2ds%istore)
+            qm2ds%ray1, qm2ds%ray1a, qm2ds%ray2, qm2ds%idav, qm2ds%istore, full_cis, retry)
+
+        ! An unshifted search for the missing roots can converge to an earlier state again.
+        if (full_cis .and. j0 < qm2ds%Mx) then
+            if (retry) then
+                write (6, *) 'Davidson not converged after full CIS retry, roots found/requested', j0, qm2ds%Mx
+                call mexit(6, 1)
+            end if
+            write (6, *) 'Incomplete CIS block, retrying all roots with fresh guesses', j0, qm2ds%Mx
+            retry = .true.
+            j0 = 0
+            j1 = qm2ds%Mx
+            qm2ds%istore = 0
+            goto 10
+        end if
+        if (retry) write (6, *) 'Full CIS retry converged', j0
 
 ! Printing out found eigenvalues, error and tolerance
         if (lprint > 0) then
@@ -290,7 +310,8 @@ end subroutine davidson
 subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, qm2ds, qmmm_struct, M4, lprint, ftol0, ftol1, ferr, &
     Np, Nh, j0, j1, e0, v0, kflag, iee2, ee2, eta, xi, &
     nd, nd1, vexp1, vexp, ray, rayv, rayvL, rayvR, raye, raye1, &
-    ray1, ray1a, ray2, idav, istore)
+    ray1, ray1a, ray2, idav, istore, full_cis, retry)
+    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
     use qm2_davidson_module
     use cosmo_C, only : cosmo_C_structure
     use qmmm_struct_module, only : qmmm_struct_type
@@ -311,11 +332,12 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 
     integer Np, Nh, M4, lprint, kflag, nd, nd1, nd1_old, j0, j1
     integer one, i, j, k, n, m, icount, idav, istore, iloop, itarget
-    integer info, iee2(qm2ds%Ncis)
+    logical, intent(in) :: full_cis, retry
+    integer info, iee2(qm2ds%Ncis), nkeep, last_keep, pass
     !integer l,u,c
     _REAL_ ftol0, ftol1, ferr(j1 + j0), ddot, fn, f2m
     _REAL_ f0, f1, f2, f3, f4, tresh2
-    _REAL_ e0(M4), v0(qm2ds%Nrpa, qm2ds%Mx), ee2(qm2ds%Ncis)
+    _REAL_ e0(qm2ds%Mx), v0(qm2ds%Nrpa, qm2ds%Mx), ee2(qm2ds%Ncis)
     _REAL_ eta(qm2ds%Nrpa), xi(qm2ds%Nrpa)
 !  Davidson expansion vectors:
     _REAL_ vexp1(qm2ds%Ncis, nd), vexp(qm2ds%Nrpa, nd)
@@ -368,7 +390,8 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 80      continue
 
         itarget = itarget + 1
-        if (itarget .ge. Np*Nh) goto 85 ! Restart vectors
+        if (.not. full_cis .and. itarget .ge. Np*Nh) goto 85 ! Restart vectors
+        if (full_cis .and. itarget > M4) return
         f1 = 0.0
 
         do i = 1, j0
@@ -469,7 +492,12 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 ! **** Write some things, check the number of iterations, etc.
     icount = icount + 1 !iteration counter
     if (lprint .gt. 4) write (6, *) 'COUNT=', icount, 'Exp=', nd1
+    if (full_cis .and. (nd1 < j1 .or. j1 < qm2ds%Mx)) return
     if (icount .gt. qm2ds%icount_M) then
+        if (full_cis) then
+            write (6, *) 'CIS iteration limit reached', qm2ds%icount_M
+            return
+        end if
         write (6, *) "Number of davidson iterations exceeded, exiting"
         call mexit(6, 1)
     end if
@@ -520,6 +548,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 12      continue
         do j = 1, nd1
             f2 = ddot(M4, vexp1(1, j), one, vexp1(1, j), one)
+            if (full_cis .and. (f2 <= 0.d0 .or. .not. ieee_is_finite(f2))) return
             f2 = 1.0D0/dsqrt(dabs(f2))
             call dscal(M4, f2, vexp1(1, j), one)
 
@@ -536,6 +565,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
             end do
 
             f2 = ddot(M4, vexp1(1, j), one, vexp1(1, j), one)
+            if (full_cis .and. (f2 <= 0.d0 .or. .not. ieee_is_finite(f2))) return
             f2 = 1.0D0/dsqrt(dabs(f2))
             call dscal(M4, f2, vexp1(1, j), one)
         end do
@@ -615,6 +645,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 
     if (info /= 0) then
         write (6, *) 'DSYEV return code', info
+        if (full_cis) return
         if (lprint .gt. 2) then
             write (6, *) 'info Nrpa, nd, nd1', qm2ds%Nrpa, nd, nd1
             write (6, *) 'info shapes', shape(rayvR), shape(raye), shape(xi)
@@ -634,19 +665,22 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
     call dgemm('N', 'N', nd1, nd1, nd1, f1, rayvR, nd, rayv, nd, f0, ray1a, nd) !
 
     call dgemm('N', 'N', nd1, nd1, nd1, f1, ray2, nd, ray1a, nd, f0, rayv, nd)
-    call dgemm('N', 'N', nd1, nd1, nd1, f1, ray1a, nd, rayv, nd, f0, ray, nd)
-    call dcopy(nd*nd, ray, one, rayv, one)
+    ! Leave ray available for the previous projected CIS vectors.
+    call dgemm('N', 'N', nd1, nd1, nd1, f1, ray1a, nd, rayv, nd, f0, rayvL, nd)
+    call dcopy(nd*nd, rayvL, one, rayv, one)
     call symmetr(nd, rayv)
 
 ! find eigenvalues and eigenvectors of ray
     call dsyev('v', 'u', nd1, rayv, nd, raye, dtmp, 4*nd1, info)
-    if (lprint > 2 .and. info /= 0) then
+    if (info /= 0 .and. (full_cis .or. lprint > 2)) then
         write (6, *) 'DSYEV return code', info
+        if (full_cis) return
     end if
     do j = 1, nd1
         raye(j) = Sign(Sqrt(Abs(raye(j))), raye(j))
     end do
     deallocate (dtmp)
+    if (full_cis .and. (.not. ieee_is_finite(raye(1)) .or. raye(1) <= 0.1d0)) return
 
 ! Solve for Right EigenVector  rayvR = |X+Y>=ray1a*rayv
     call dgemm('N', 'N', nd1, nd1, nd1, f1, ray1a, nd, rayv, nd, f0, rayvR, nd)
@@ -664,7 +698,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
         write (6, 910) (raye(i), i=1, j1)
     end if
 
-    if (raye(1) .le. 0.1) goto 100           ! RPA bad behavior
+    if (.not. full_cis .and. raye(1) .le. 0.1) goto 100 ! RPA bad behavior
 ! **** End operations in Krylov space
 
 !  Form approximate eigenvectors
@@ -709,6 +743,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 
         f2 = ddot(M4, v0(1, j), one, v0(1, j), one) &
             - ddot(M4, v0(1 + M4, j), one, v0(1 + M4, j), one)
+        if (full_cis .and. (f2 <= 0.d0 .or. .not. ieee_is_finite(f2))) return
         f2 = 1.0D0/dsqrt(dabs(f2))
         call dscal(2*M4, f2, v0(1, j), one)
 
@@ -756,6 +791,16 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 ! CIS
         else if (idav .eq. 1) then
 
+            if (full_cis) then
+                ! CIS has duplicate operator products. Stage corrections in the second half.
+                m = m + 1
+                do i = 1, M4
+                    if (f1 == ee2(i)) return
+                    vexp(M4 + i, m) = (eta(i) - f1*v0(i, j))/(f1 - ee2(i))
+                end do
+                if (.not. retry) call dcopy(nd1, ray(1, j), one, rayv(1, j1 + m), one)
+                cycle
+            end if
             ! FORM perturbed residual vectors for new initial guesses
             if ((nd1 + m) .eq. nd) goto 45
             m = m + 1
@@ -811,6 +856,57 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
         goto 100
     end if
 
+    if (full_cis) then
+        if (nd1 + m > nd) then
+            iloop = iloop + 1
+            icount = 0
+            nkeep = j1
+            if (retry) then
+                ! Retain neighboring Ritz vectors up to the largest nearby energy gap.
+                last_keep = min(2*j1, nd1 - 1, nd - m)
+                if (last_keep > j1) nkeep = j1 + maxloc(raye(j1+2:last_keep+1) - raye(j1+1:last_keep), dim=1)
+            else
+                ! Keep independent directions from the preceding iteration for unconverged roots.
+                do j = j1 + 1, j1 + m
+                    do pass = 1, 2
+                        do i = 1, nkeep
+                            f1 = ddot(nd1, rayv(1, i), one, rayv(1, j), one)
+                            call daxpy(nd1, -f1, rayv(1, i), one, rayv(1, j), one)
+                        end do
+                    end do
+                    f2 = sqrt(ddot(nd1, rayv(1, j), one, rayv(1, j), one))
+                    if (.not. ieee_is_finite(f2)) return
+                    if (f2 <= max(0.01d0*ftol0, nd1*epsilon(1.d0))) cycle
+                    nkeep = nkeep + 1
+                    if (nkeep /= j) call dcopy(nd1, rayv(1, j), one, rayv(1, nkeep), one)
+                    call dscal(nd1, 1.d0/f2, rayv(1, nkeep), one)
+                end do
+            end if
+
+            ! Rotate V and H*V together. In CIS, v0 holds up to 2*j1 columns of length M4.
+            call dgemm('N', 'N', M4, nkeep, nd1, 1.d0, vexp1, M4, rayv, nd, 0.d0, v0, M4)
+            call dlacpy('A', M4, nkeep, v0, M4, vexp1, M4)
+            call dgemm('N', 'N', M4, nkeep, nd1, 1.d0, vexp, 2*M4, rayv, nd, 0.d0, v0, M4)
+            call dlacpy('A', M4, nkeep, v0, M4, vexp, 2*M4)
+            nd1 = nkeep
+            nd1_old = nkeep
+            call dgemm('T', 'N', nd1, nd1, M4, 1.d0, vexp1, M4, vexp, 2*M4, 0.d0, ray1, nd)
+            call dlacpy('A', nd1, nd1, ray1, nd, ray2, nd)
+            ray(:, 1:j1) = 0.d0
+            do j = 1, j1
+                ray(j, j) = 1.d0
+            end do
+        else if (.not. retry) then
+            call dlacpy('A', nd1, j1, rayv, nd, ray, nd)
+        end if
+        do j = 1, m
+            call dcopy(M4, vexp(M4 + 1, j), one, vexp1(1, nd1 + j), one)
+        end do
+        do j = 1, nd1
+            call dcopy(M4, vexp(1, j), one, vexp(M4 + 1, j), one)
+        end do
+    end if
+
     if (m .eq. 0) then ! Restart Davidson
         nd1 = nd + 1
         goto 10
@@ -822,6 +918,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 
     do j = 1 + nd1, nd1 + m
         f2 = ddot(M4, vexp1(1, j), one, vexp1(1, j), one)
+        if (full_cis .and. (f2 <= 0.d0 .or. .not. ieee_is_finite(f2))) return
         f2 = 1.0D0/dsqrt(dabs(f2))
         call dscal(M4, f2, vexp1(1, j), one)
 
@@ -838,6 +935,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
         end do
 
         f2 = ddot(M4, vexp1(1, j), one, vexp1(1, j), one)
+        if (full_cis .and. (f2 <= 0.d0 .or. .not. ieee_is_finite(f2))) return
         f2 = 1.0D0/dsqrt(dabs(f2))
         call dscal(M4, f2, vexp1(1, j), one)
     end do
@@ -857,7 +955,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
     end if
 
     if (iloop .gt. qm2ds%iloop_M) then
-        write (6, *) 'Davidson not converged after ', iloop, ' loops'
+        if (.not. full_cis) write (6, *) 'Davidson not converged after ', iloop, ' loops'
         goto 100
     end if
 
@@ -871,6 +969,7 @@ subroutine davidson0(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct,
 
 100 continue
     j0 = j0 + n
+    if (full_cis .and. j0 < qm2ds%Mx) return
     if (n .eq. 0) then
         write (6, *) 'Could not go further ', j0, ' vectors'
         kflag = 1
