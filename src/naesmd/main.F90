@@ -395,6 +395,10 @@ contains
                 sim%naesmd%yg(ii) = sqrt(sim%naesmd%yg_new(ii)**2 + sim%naesmd%yg_new(ii + sim%excN)**2)
                 sim%naesmd%yg(ii + sim%excN) = atan2(sim%naesmd%yg_new(ii + sim%excN), sim%naesmd%yg_new(ii)) + sim%naesmd%yg_new(ii + 2*sim%excN)
             end do
+            ! The mean-field force needs the amplitudes in the endpoint state order.
+            if (sim%naesmd%dynam_type .ne. 'tsh' .and. sim%dotrivial .eq. 1) then
+                call just_trivial(sim, sim%naesmd%yg, sim%naesmd%yg_new, sim%naesmd%cross, nuclear, Nsim)
+            end if
             call verlet2(sim)
             if (sim%naesmd%dynam_type .eq. 'tsh') then
                 !--------------------------------------------------------------------
@@ -404,8 +408,6 @@ contains
                 !--------------------------------------------------------------------
 
                 call decoherence_E0_and_C(sim)!currently this is not available
-            else if (sim%dotrivial .eq. 1) then
-                call just_trivial(sim, sim%naesmd%yg, sim%naesmd%yg_new, sim%naesmd%cross, nuclear, Nsim)
             end if
             !--------------------------------------------------------------------
         else

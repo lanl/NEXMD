@@ -261,7 +261,7 @@ contains
         type(simulation_t), pointer :: sim
 
         integer Na, Nm
-        integer i
+        integer i, force_state
         _REAL_ dt_2, dt2_2
         _REAL_ t_start, t_finish
 
@@ -286,7 +286,12 @@ contains
         if ((sim%naesmd%dynam_type .eq. 'mf') .or. (sim%naesmd%dynam_type .eq. 'aimc')) then
             call deriv_MF(sim, 0, .false.)
         else
-            call deriv(sim, sim%naesmd%ihop)
+            ! Follow the same electronic state through a trivial crossing. Leave hop decisions to evalhop.
+            force_state = sim%naesmd%ihop
+            if (sim%cosmo%solvent_model .eq. 0 .and. sim%naesmd%cross(force_state) .eq. 2) then
+                force_state = sim%naesmd%iordenhop(force_state)
+            end if
+            call deriv(sim, force_state)
         end if
         call cpu_time(t_finish)
         sim%time_deriv_took = sim%time_deriv_took + t_finish - t_start

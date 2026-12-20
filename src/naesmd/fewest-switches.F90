@@ -359,6 +359,7 @@ contains
         if (sim%naesmd%conthop .eq. 3) sim%naesmd%conthop = 0
         if (sim%naesmd%conthop .gt. 0) sim%naesmd%conthop = sim%naesmd%conthop + 1
 
+        icheck = 0
         ininonhop = 1
         do i = 1, sim%excN
             if (i .lt. sim%naesmd%iorden(i)) then
@@ -395,6 +396,7 @@ contains
                     end if
 !Interchanging cadiabmiddleold, cadiabmiddle and bcoeffcadiab for interpolation after crossing
                     cadiabmiddleold = sim%naesmd%cadiabmiddleold
+                    cadiabmiddle = sim%naesmd%cadiabmiddle
                     bcoeffcadiab = sim%naesmd%bcoeffcadiab
                     sim%naesmd%cadiabmiddleold(i, :) = cadiabmiddleold(sim%naesmd%iorden(i), :)
                     sim%naesmd%cadiabmiddle(i, :) = cadiabmiddle(sim%naesmd%iorden(i), :)
