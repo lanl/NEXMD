@@ -58,7 +58,7 @@ subroutine dav_wrap(qm2_params, qmmm_nml, qmmm_mpi, cosmo_c_struct, qm2_struct, 
 
     ! Checking if some transition densities are suddenly changing signs
     ! correcting for this
-    if (qm2ds%mdflag == 2) then ! relevant only if molecular dynamics
+    if (qm2ds%mdflag == 2 .and. qm2ds%has_been_run) then
         do i = 1, qm2ds%Mx
             f = ddot(qm2ds%Ncis, qm2ds%v0_old(1, i), 1, qm2ds%v0(1, qm2ds%kx(i)), 1)
 

@@ -301,11 +301,7 @@ contains
         _REAL_, intent(in), optional::rx(:), ry(:), rz(:)
         _REAL_ born_radii(sim%Na), one_born_radii(sim%Na)
         _REAL_ intdiel, extdiel, Arad
-        _REAL_ f
         type(realp_t), intent(in), optional::r(3)
-        integer i, j
-        _REAL_ ddot
-        integer :: quir_cmdqt = 0
         integer, optional::statelimit
         integer printTdipole
 
@@ -348,30 +344,49 @@ contains
         sim%dav%Eground = sim%dav%Eground
         sim%nbasis = sim%dav%Nb
 
-        if (.not. allocated(sim%dav%vhf_old)) allocate (sim%dav%vhf_old(sim%dav%Nb, sim%dav%Nb));
-        sim%dav%vhf_old(1:sim%dav%Nb, 1:sim%dav%Nb) = sim%dav%vhf(1:sim%dav%Nb, 1:sim%dav%Nb); ! updating hartree-fock vectors
-        ! Checking and restoring the sign of the transition density matrix (cmdqt)
-        do j = 1, sim%excN
-
-            f = ddot(sim%dav%Ncis, &
-                sim%dav%cmdqt(1, j), 1, sim%dav%v0(1, sim%dav%kx(j)), 1)
-
-            if (f .lt. 0.d0) then
-                do i = 1, sim%dav%Ncis
-                    sim%dav%cmdqt(i, j) = -sim%dav%v0(i, sim%dav%kx(j))
-                    quir_cmdqt = quir_cmdqt + 1
-                end do
-            else
-                do i = 1, sim%dav%Ncis
-                    sim%dav%cmdqt(i, j) = sim%dav%v0(i, sim%dav%kx(j))
-                end do
-            end if
-        end do
-        if ((quir_cmdqt > 0) .and. (sim%dav%verbosity > 0)) then ! quirality was restored at least once above
-            write (6, *) ' Restoring quirality in cmdqt'
-        end if
+        if (sim%excN > 0) call update_cmdqt(sim%dav, sim%excN)
         return
     end subroutine do_sqm_and_davidson
+
+    subroutine update_cmdqt(dav, nstates)
+        type(qm2_davidson_structure_type), intent(inout) :: dav
+        integer, intent(in) :: nstates
+        integer :: nb, no, nv, j, k
+        logical :: previous, flipped
+        _REAL_ :: overlap, ddot
+
+        nb = dav%Nb
+        no = dav%Np
+        nv = dav%Nh
+        previous = allocated(dav%vhf_old)
+        flipped = .false.
+        if (previous .and. dav%idav == 1) then
+            ! Occupied and virtual overlaps between successive MO bases, shared by all CIS roots.
+            call dgemm('T', 'N', no, no, nb, 1.d0, dav%vhf_old, nb, dav%vhf, nb, 0.d0, dav%xi_scratch, no)
+            call dgemm('T', 'N', nv, nv, nb, 1.d0, dav%vhf_old(:,no+1:), nb, dav%vhf(:,no+1:), nb, 0.d0, dav%eta_scratch, nv)
+        end if
+
+        do j = 1, nstates
+            k = dav%kx(j)
+            overlap = 1.d0
+            if (previous .and. dav%idav == 1) then
+                ! Compare transition densities by expressing X_new in the previous basis as S_v X_new S_o^T.
+                call dgemm('N', 'N', nv, no, nv, 1.d0, dav%eta_scratch, nv, dav%v0(1,k), nv, 0.d0, dav%temp1, nv)
+                call dgemm('N', 'T', nv, no, no, 1.d0, dav%temp1, nv, dav%xi_scratch, no, 0.d0, dav%temp2, nv)
+                overlap = ddot(dav%Ncis, dav%cmdqt(1,j), 1, dav%temp2, 1)
+            else if (previous) then
+                overlap = ddot(dav%Ncis, dav%cmdqt(1,j), 1, dav%v0(1,k), 1)
+            end if
+            dav%cmdqt(:dav%Ncis,j) = dav%v0(:dav%Ncis,k)
+            if (overlap < 0.d0) then
+                dav%cmdqt(:dav%Ncis,j) = -dav%cmdqt(:dav%Ncis,j)
+                flipped = .true.
+            end if
+        end do
+        if (flipped .and. dav%verbosity > 0) write (6, *) ' Restoring quirality in cmdqt'
+        if (.not. previous) allocate (dav%vhf_old(nb, nb))
+        dav%vhf_old = dav%vhf
+    end subroutine update_cmdqt
     !
     !********************************************************************
     !
