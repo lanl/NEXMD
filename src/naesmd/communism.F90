@@ -384,6 +384,7 @@ contains
             end if
         end do
         if (flipped .and. dav%verbosity > 0) write (6, *) ' Restoring quirality in cmdqt'
+        if (.not. previous) allocate (dav%vhf_old(nb, nb))
         dav%vhf_old = dav%vhf
     end subroutine update_cmdqt
     !
