@@ -93,16 +93,15 @@ subroutine qm2_rotate_qmqm(qmmm_nml, qm2_params, qm2_rij_eqns, qm2_struct, qmmm_
         qm2_struct%qm_qm_e_repul(1:22, loop_count) = RI(1:22)
     end if
 
-    if (ABS(X(3)) .GT. 0.99999999D0) then
+    Z(3) = hypot(X(1), X(2))
+    if (Z(3) == 0.D0) then
         X(3) = SIGN(1.D0, X(3))
         Y(1) = 0.D0
         Y(2) = 1.D0
         Y(3) = 0.D0
         Z(1) = 1.D0
         Z(2) = 0.D0
-        Z(3) = 0.D0
     else
-        Z(3) = SQRT(1.D0 - X(3)*X(3))
         A = 1.D0/Z(3)
         Y(1) = -A*X(2)*SIGN(1.D0, X(1))
         Y(2) = ABS(A*X(1))
